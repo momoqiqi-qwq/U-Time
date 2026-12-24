@@ -19,7 +19,8 @@ import app.tauri.plugin.Plugin
  * 系统栏里那些图标（时间、信号、电量、返回手势条）**直接压在网页顶部/底部那一条上**。
  *
  * 而图标的颜色是 Android 按**应用主题的 light/dark** 决定的，`Theme.letime` 继承
- * `Theme.MaterialComponents.DayNight.NoActionBar` —— 它只跟随**系统深色模式**
+ * `Theme.AppCompat.DayNight.NoActionBar`（v0.307.0 前是 Theme.MaterialComponents，
+ * 为省 Material 那一整套资源而换掉）—— 它只跟随**系统深色模式**
  * （即 `prefers-color-scheme`），**完全不知道网页里的 `data-theme-mode`**。
  *
  * 于是「网页主题」与「系统深色模式」一旦不一致，状态栏图标必然消失在背景里：

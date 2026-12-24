@@ -121,7 +121,9 @@ assert.ok(replaceAt >= 0, "renderNav 里没找到 nav.replaceChildren()");
 assert.ok(prependAt > replaceAt,
   "replaceChildren 之后必须把 navGlow 挂回去 —— 漏一次光块就永久消失（第一次切换后就不见了）");
 assert.ok(renderNav.indexOf("syncNavGlow()") > 0, "renderNav 收尾必须落位一次（所有调用点才都被覆盖）");
-assert.ok(renderNav.indexOf("if (!pluginViews.length) { syncNavGlow(); return; }") > 0,
+// v0.305.0 起这里用 filtered 口径（orderedPluginViews）：警大插件被「我是 CPPU 学生」
+// 藏起来后同样算「没有插件视图」，那条路径也要落位。
+assert.ok(/if \(!orderedPluginViews\(\)\.length\) \{ syncNavGlow\(\); return; \}/.test(renderNav),
   "没有插件视图的提前 return 分支也要落位，否则那条路径上光块会停在旧位置");
 
 /* ── ⑤ 落位函数自身的闸门与换算 ── */

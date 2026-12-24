@@ -37,7 +37,7 @@ esac
   put("le-time-management/build-windows.sh", '#!/usr/bin/env bash\nset -e\nnpm run tauri -- build "$@"\n');
   put("le-time-management/scripts/build-android-apk.sh", `#!/usr/bin/env bash
 set -eu
-[ "$1" = all ]
+[ "$1" = aarch64 ]
 [ ! -d dist ]
 echo android >> "$PIPELINE_LOG"
 mkdir -p src-tauri/gen/android/app/build/outputs/apk/universal/release

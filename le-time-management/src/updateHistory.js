@@ -2,6 +2,7 @@ import { el, toast } from "./ui.js";
 import { getUpdateState, describeUpdateState, subscribeUpdateState, isUpdaterSupported, checkForUpdates } from "./updateChecker.js";
 import appPackage from "../package.json" with { type: "json" };
 import { reducedMotion } from "./motion.js";
+import { iterateReleaseRows } from "./releaseHistoryModel.js";
 
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -83,15 +84,14 @@ export async function openUpdateHistory(currentVersion = "") {
         thumb.style.transform = `translateY(${(track.clientHeight - height) * list.scrollTop / range}px)`;
       };
       // 首屏仅建立 40 行；滚到末尾再添加一批，避免动画开始前构建数千个节点。
-      const rows = releases.flatMap(entry => [`v${entry.version}`, ...entry.lines.map(line => line.text)]);
-      let rendered = 0;
+      const rows = iterateReleaseRows(releases);
+      let nextRow = rows.next();
       let frame = null;
       const appendRows = () => {
         const fragment = document.createDocumentFragment();
-        const end = Math.min(rendered + 40, rows.length);
-        while (rendered < end) {
+        for (let count = 0; count < 40 && !nextRow.done; count++, nextRow = rows.next()) {
           fragment.append(el("p", {}, el("span", { class: "update-history-note-icon" }, icon(preview ? "party-horn" : "circle-check")),
-            el("span", {}, `• ${rows[rendered++]}`)));
+            el("span", {}, `• ${nextRow.value}`)));
         }
         list.append(fragment);
       };
@@ -100,7 +100,7 @@ export async function openUpdateHistory(currentVersion = "") {
         if (frame !== null) return;
         frame = requestAnimationFrame(() => {
           frame = null;
-          if (list.scrollHeight - list.clientHeight - list.scrollTop < 180 && rendered < rows.length) appendRows();
+          if (list.scrollHeight - list.clientHeight - list.scrollTop < 180 && !nextRow.done) appendRows();
           paintScrollbar();
         });
       }, { passive: true });

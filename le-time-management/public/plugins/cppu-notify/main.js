@@ -202,7 +202,7 @@
   const state = {
     sid: null, token: "", username: "", rememberUsername: true, autoLogin: true, autoRefresh: true, loginRetries: 2,
     notices: [], page: 1, hasMore: true,
-    fetching: false, error: null, fetchedAt: 0,
+    fetching: false, error: null, fetchedAt: 0, fromCache: false,
     expanded: new Set(),
     details: {},           // rid -> {content, attachments, loading, error}
     seen: new Set(),
@@ -918,8 +918,56 @@
     .jw-credit-stat span{font-size:calc(9.5px * var(--ui-text-scale));margin-top:2px}
     .jw-credit-stat em{display:none}
     .jw-credit-bar{height:5px;margin-top:6px}}
+      .pp-loading{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;padding:28px 12px;color:var(--ink-2)}
+      .pp-shell .pp-login{background:var(--panel);border-color:var(--line);color:var(--ink);overflow-wrap:anywhere}
+      .pp-shell .pp-login :is(.d,label,.sec,.capbox small){color:var(--ink-2)}
+      .pp-login .pp-cache-btn,.pp-login .submit{display:block;width:100%;min-height:44px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+      .pp-login .pp-cache-btn{background:var(--paper);border-color:var(--line);color:var(--deep)}
+      .pp-login .submit,.pp-notice-tools .pp-btn.pri{background:var(--deep);color:var(--on-deep);border-color:var(--deep)}
+      .pp-login .err{color:var(--danger);line-height:1.55}
+      .pp-login h3{text-wrap:balance}
+      .pp-login .pp-cache-btn:active,.pp-login .submit:active{transform:scale(.98)}
+      .pp-login .pp-cache-btn:hover,.pp-login .submit:hover{filter:brightness(.96)}
+      .pp-login .err:empty,.pp-caprow img:not([src]){display:none}
+      .pp-login .capbox{background:var(--paper);border:1px solid var(--line);border-radius:9px;min-height:44px;padding:2px}
+      .pp-caprow .capbox img{width:100%;object-fit:contain}
+      .pp-login label.pp-toggle{display:flex;margin:0;min-height:32px}
+      .pp-shell .pp-toggle i{flex:none}
+      .pp-login .saved{background:var(--paper);color:var(--ink-2);border-color:var(--line)}
+      .pp-shell .pp-wrap .pp-card{background:var(--panel);border-color:var(--line)}
+      .pp-wrap .pp-card :is(.pp-heading,.pp-meta,.pp-detail .c),.pp-wrap .pp-banner-txt{min-width:0;overflow-wrap:anywhere;white-space:normal}
+      .pp-wrap .pp-card .pp-detail .c{white-space:pre-wrap;color:var(--ink-2)}
+      .pp-wrap .pp-meta>span{max-width:100%;overflow-wrap:anywhere}
+      .pp-wrap .pp-more{flex-wrap:wrap}
+      .pp-wrap .pp-detail .pp-btn,.pp-wrap .pp-more .pp-btn{white-space:normal;max-width:100%}
+      .pp-shell .pp-side-toggle[data-side-toggle]{touch-action:manipulation}
+      .pp-shell.side-collapsed .pp-side{pointer-events:none}
+      .pp-shell .pp-main{max-width:100%;overflow-wrap:anywhere}
       @media(max-width:820px){
-        .pp-shell{flex-direction:column;padding:0 14px}
+        .pp-shell{flex-direction:column;align-items:stretch;padding:0}
+        .pp-shell .pp-main{flex:none;width:100%;min-width:0}
+        .pp-shell .pp-login{width:100%;margin:0 auto;padding:16px}
+        .pp-shell .pp-login input{min-width:0;min-height:44px}
+        .pp-shell .pp-caprow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr));align-items:center}
+        .pp-shell .pp-caprow .capbox{width:100%;min-width:0}
+        .pp-login .row{display:flex}
+        .pp-shell .pp-notice-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 8px}
+        .pp-shell .pp-notice-tools>.pp-kwbox{grid-column:1/-1;order:0;min-width:0;width:100%}
+        .pp-shell .pp-notice-tools>.pp-btn,.pp-shell .pp-notice-tools>.pp-toggle{display:flex;align-items:center;justify-content:center;white-space:normal;line-height:1.4;padding:6px;min-width:0;min-height:44px}
+        .pp-shell .pp-notice-tools>span:empty{display:none}
+        .pp-shell .pp-notice-tools>.pp-btn:not(.pri){color:var(--ink);background:var(--panel);border-color:var(--line)}
+        .pp-shell .pp-notice-tools>.pp-toggle{color:var(--ink-2)}
+        .pp-shell .pp-toolbar .pp-btn{max-width:100%;white-space:normal}
+        .pp-shell .pp-banner-act{flex-wrap:wrap;gap:4px 10px;padding:10px 12px}
+        .pp-shell .pp-banner-act-hint{margin-left:auto}
+        .pp-wrap .pp-detail-shell{grid-template-columns:minmax(0,1fr)}
+        .pp-wrap .pp-detail-clip{min-width:0}
+        .pp-wrap .pp-detail .pp-att{flex-wrap:wrap}
+        .pp-wrap .pp-detail .pp-att>span:first-child{flex:1 1 96px}
+        .pp-wrap .pp-meta{gap:5px 8px;color:var(--ink-2)}
+        .pp-wrap .pp-card .pp-expand{margin-top:0;padding:0}
+        .pp-shell .pp-side-row{max-width:100%}
+        .pp-shell .pp-side-inner{min-width:0}
         /* 窄屏时侧栏是整层叠在正文上面的，收起要收"高度"而不是宽度 */
         .pp-side{width:100%;position:static;padding:10px;margin-right:0;margin-bottom:12px;max-height:1400px;transition:max-height .34s cubic-bezier(.22,.8,.22,1),margin-bottom .34s cubic-bezier(.22,.8,.22,1),padding .34s cubic-bezier(.22,.8,.22,1),border-width .3s ease,opacity .24s ease}
         .pp-side-inner{width:100%}
@@ -983,27 +1031,55 @@
     return secret && (!secret.username || secret.username === username) && typeof secret.password === "string" ? secret.password : "";
   }
 
-  async function loadPrefs() {
+  // 不猜测旧版全局已读记录和推送基线的归属。新账号第一次同步只建立基线。
+  async function readSeen(username) {
+    const ids = username ? await tide.storage.get("seen:" + username, []) : [];
+    return new Set(Array.isArray(ids) ? ids : []);
+  }
+
+  function resetAccountData() {
+    state.notices = []; state.details = {}; state.expanded?.clear();
+    state.fetchedAt = 0; state.fromCache = false; state.error = null;
+    state.seen = new Set();
+    // 换一套对象，旧账号尚未结束的教务请求只能写入已经脱离页面的旧对象。
+    jwState.data = Object.fromEntries(Object.keys(jwState.data).map(key => [key, null]));
+    jwState.loading = {}; jwState.at = {}; jwState.error = {}; jwState.term = null;
+    jwState.roomDate = ""; jwState.creditHideDone = false;
+  }
+
+  async function loadPrefs({ readPassword = true } = {}) {
     if (authClearing) return;
     const epoch = authEpoch;
     const f = await tide.storage.get("filter", null);
-    if (f) state.filter = { ...state.filter, ...f };
+    if (f && typeof f === "object") {
+      for (const key of ["kw", "year", "month", "kind"]) {
+        if (typeof f[key] === "string") state.filter[key] = f[key];
+      }
+      state.filter.hideSeen = f.hideSeen === true;
+    }
     const username = (await tide.storage.get("username", "")) || "";
     const rememberUsername = await tide.storage.get("rememberUsername", true) !== false;
     const autoLogin = await tide.storage.get("autoLogin", true) !== false;
     if (!authCurrent(epoch)) return;
+    if (state.username !== username) {
+      state.savedPassword = "";
+      resetAccountData();
+    }
     state.username = username;
     state.rememberUsername = rememberUsername;
     state.autoLogin = autoLogin;
     const autoRefresh = await tide.storage.get("autoRefresh", true) !== false;
     const loginRetries = cleanLoginRetries(await tide.storage.get("loginRetries", 2));
-    const seen = new Set(await tide.storage.get("seen", []));
+    const seen = await readSeen(username);
     const loginAt = Number(await tide.storage.get("autoLoginAt", 0)) || 0;
     let password = "";
-    if (autoLogin && typeof tide.vault?.get === "function") {
+    if (readPassword && autoLogin && typeof tide.vault?.get === "function") {
       try { password = savedPasswordFor(JSON.parse((await tide.vault.get("secret")) || "null"), username); } catch { /* 保留磁盘记录，稍后可重试读取 */ }
     }
-    if (authCurrent(epoch, username)) Object.assign(state, { autoRefresh, loginRetries, seen, loginAt, savedPassword: state.autoLogin ? password : "" });
+    if (authCurrent(epoch, username)) {
+      Object.assign(state, { autoRefresh, loginRetries, seen, loginAt });
+      if (readPassword) state.savedPassword = state.autoLogin ? password : "";
+    }
   }
   const saveFilter = () => tide.storage.set("filter", state.filter);
   // 恢复默认筛选：关键词也在 filter 里存着，只点面板里的「全部」分类/月份清不掉它 —— 必须整体重置
@@ -1013,48 +1089,68 @@
     saveFilter();
     if (ui) paintAll();
   }
-  const saveSeen = () => tide.storage.set("seen", [...state.seen].slice(-500));
+  const saveSeen = () => state.username && tide.storage.set("seen:" + state.username, [...state.seen].slice(-500));
 
   // 缓存数据而非登录页面，恢复时重新渲染，凭据仍只存密钥库。
   async function saveNoticeCache() {
     const epoch = authEpoch, username = state.username;
+    if (!username) return;
     try {
       const details = {};
       const notices = state.notices.slice(0, PAGE_SIZE * PAGES_MAX);
       for (const item of notices) {
         const key = itemKey(item), detail = state.details[key];
-        if (detail && !detail.loading && !detail.error) details[key] = detail;
+        if (!detail || detail.error) continue;
+        // 正文正在重试时仍要保留上次成功的内容，不能把 loading 写进快照。
+        const { loading, ...saved } = detail;
+        if (!loading || saved.content || saved.attachments?.length) details[key] = saved;
       }
       const snapshot = { username, notices, details, at: state.fetchedAt };
       // 同一条队列保持写入顺序，旧账号的慢写入不能覆盖新账号的缓存。
       await authStorage(() => authCurrent(epoch, username) ? cacheStore.set("noticeCache", snapshot) : undefined);
     } catch { /* 写失败不影响已加载页面 */ }
   }
+  const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+  function cacheStatus() {
+    const stamp = state.fetchedAt ? new Date(state.fetchedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "时间未知";
+    return "离线缓存 · " + stamp + " · " + state.notices.length + " 条";
+  }
   async function restoreNoticeCache() {
     const epoch = authEpoch, username = state.username;
+    if (!username || authClearing) return false;
     try {
       const cache = await cacheStore.get("noticeCache", null);
-      if (!authCurrent(epoch, username)) return false;
-      if (!cache || cache.username !== state.username || !Array.isArray(cache.notices)) return false;
-      state.notices = cache.notices;
-      state.details = cache.details && typeof cache.details === "object" ? cache.details : {};
+      if (!authCurrent(epoch, username) || cache?.username !== username || !Array.isArray(cache.notices)) return false;
+      const notices = cache.notices.filter(item => item && itemKey(item));
+      if (cache.notices.length && !notices.length) return false;
+      // tide.cache 会复用内存中的对象，页面写入 loading/error 不能污染快照。
+      const details = {};
+      for (const item of notices) {
+        const id = itemKey(item), saved = cache.details?.[id];
+        if (!saved || typeof saved !== "object" || saved.error) continue;
+        details[id] = { ...saved, loading: false };
+      }
+      state.notices = notices;
+      state.details = details;
       state.fetchedAt = Number(cache.at) || 0;
       state.hasMore = false;
+      state.fromCache = true;
+      state.error = cacheStatus();
       return true;
     } catch { return false; }
   }
-  async function showNoticeCache(el, error) {
-    if (!await restoreNoticeCache() || !el.isConnected) return false;
-    state.error = `登录或连接失败，正在显示缓存（${state.fetchedAt ? new Date(state.fetchedAt).toLocaleString("zh-CN") : "更新时间未知"}）。${error || "点这条状态条或上方「刷新」可重试，需要重新登录时点「重新登录」。"}`;
-    buildMain(el);
+  async function showNoticeCache(el) {
+    if (!el.isConnected || !await restoreNoticeCache() || !el.isConnected) return false;
+    if (ui?.list && el.contains(ui.list)) paintAll();
+    else buildMain(el);
     return true;
   }
 
   /* 本地缓存已经画过首屏时，网络回来只重画内容，别再 buildMain 重建整页 ——
      重建会把刚渲染好的列表整段替换掉，阅读位置回到顶部，还会闪一帧。 */
-  let cacheFirstPaint = false;
   function paintAfterLoad(el) {
-    if (cacheFirstPaint && el && el.isConnected) { paintAll(); return; }
+    if (!el?.isConnected) return;
+    if (ui?.list && el.contains(ui.list)) { paintAll(); return; }
     buildMain(el);
   }
 
@@ -1124,13 +1220,11 @@
     state.captcha = "";
     state.savedPassword = "";
     state.loginAt = 0;
-    state.notices = []; state.details = {}; state.fetchedAt = 0;
+    resetAccountData();
     awState.sessionOk = false;
     forgetPdataAuth();
     jwSid = null;
     jwBootPromise = null; jwRound++; jwRoundLoginFailed = -1;
-    for (const key of Object.keys(jwState.data)) jwState.data[key] = null;
-    jwState.at = {}; jwState.error = {}; jwState.term = null;
     return authStorage(async () => {
       // 每个删除独立完成，一个键失败不能阻止其它凭据的清理。
       const deleted = await Promise.allSettled(["secret", "cookies", PDATA_VAULT_KEY].map(key => Promise.resolve().then(() => tide.vault?.del?.(key))));
@@ -1710,7 +1804,7 @@
 
   // 人工登录表单要能立刻提交，得先把 execution 和一张验证码抓回来
   async function prepareLoginForm() {
-    if (loginBusy) return;
+    if (loginBusy || offline()) return;
     try {
       await newSession();
       state.pending = { execution: await fetchLoginHtml() };
@@ -1720,44 +1814,36 @@
 
   async function autoLogin(el, restored) {
     const epoch = authEpoch;
+    const active = () => authCurrent(epoch) && el.isConnected !== false;
     // 启动预热正拿着会话找续期时先等它 —— 它做的正是第 ① 步，并行只会互相踩 state.sid。
     if (warmBusy && warmPromise) { try { await warmPromise; } catch { /* 预热失败按无票据处理 */ } }
     // ① 恢复上次会话票据（CASTGC 有效期内直达，不碰验证码）；render 已并发读好时直接用
     const hasCookies = restored === undefined ? await restoreCookies() : await restored;
-    if (!authCurrent(epoch)) return false;
+    if (!active()) return false;
     if (!hasCookies) await newSession();
+    if (!active()) return false;
     if (state.token) {
-      // Cookie 中的 tp_up 可能已过期：先用列表接口做真实校验，失败后继续走
-      // 主 SSO/密码兜底，不能把用户留在只有“会话过期”的空列表页。
-      if (await loadPage(1)) { if (!authCurrent(epoch)) return false; markLoginAt(); paintAfterLoad(el); return true; }
-      if (!authCurrent(epoch)) return false;
+      if (await loadPage(1)) { if (!active()) return false; markLoginAt(); paintAfterLoad(el); return true; }
+      if (!active()) return false;
       state.token = "";
-      state.error = null;
     }
     if (await silentRenew()) {
-      if (!authCurrent(epoch)) return false;
-      saveCookies().catch(() => {});   // 同上：先让列表页走起来，票据稍后落盘
+      if (!active()) return false;
+      saveCookies().catch(() => {});
       markLoginAt();
-      tide.notify("已自动恢复门户登录，正在打开通知");
       paintAfterLoad(el);
-      loadPage(1);
+      await loadPage(1);
       return true;
     }
-    // ② 票据失效：有保存的密码就走「验证码识别 + 换图重试」全自动登录
-    if (!authCurrent(epoch)) return false;
+    if (!active()) return false;
     if (await passwordAutoLogin()) {
-      if (!authCurrent(epoch)) return false;
+      if (!active()) return false;
       paintAfterLoad(el);
-      loadPage(1);
+      await loadPage(1);
       return true;
     }
-    // ③ 兜底：登录表单，账号/密码/最后一次识别结果全部预填，人工只需核对。
-    // 压根没存过凭据时 loginHint 是空的，交给 render 摆一张空白表单。
-    if (await showNoticeCache(el, loginHint?.msg)) return true;
-    if (!loginHint) return false;
-    await prepareLoginForm();
-    paintLogin(el, loginHint.msg, { prefillCode: loginHint.code });
-    return false;
+    if (!active()) return false;
+    return showNoticeCache(el);
   }
 
   async function persistCredentials(password) {
@@ -1868,7 +1954,7 @@
     if (!state.autoRefresh) return;
     autoRefreshTimer = setInterval(() => {
       if (!el.isConnected) { stopAutoRefresh(); return; }
-      if (document.visibilityState !== "hidden" && state.token && !state.fetching) loadPage(1);
+      if (!offline() && document.visibilityState !== "hidden" && !state.fetching) refreshNotices(el);
     }, AUTO_REFRESH_MS);
   }
 
@@ -1878,11 +1964,14 @@
      没有快照键（首次抓取）只记不广播，否则一登录成功就把整页历史通知推到微信。 */
   async function broadcastNew(items) {
     const epoch = authEpoch, username = state.username;
-    const stored = await tide.storage.get("knownIds", null);
+    if (!username || authClearing) return;
+    const key = "knownIds:" + username;
+    const stored = await tide.storage.get(key, null);
     if (!authCurrent(epoch, username)) return;
-    const known = new Set(Array.isArray(stored) ? stored : []);
-    const fresh = stored === null ? [] : items.filter((it) => itemKey(it) && !known.has(itemKey(it)));
-    await authStorage(() => authCurrent(epoch, username) ? tide.storage.set("knownIds", items.map(itemKey).filter(Boolean)) : undefined);
+    const firstSync = !Array.isArray(stored);
+    const known = new Set(firstSync ? [] : stored);
+    const fresh = firstSync ? [] : items.filter((it) => itemKey(it) && !known.has(itemKey(it)));
+    await authStorage(() => authCurrent(epoch, username) ? tide.storage.set(key, items.map(itemKey).filter(Boolean)) : undefined);
     if (!authCurrent(epoch, username) || !fresh.length) return;
     try {
       tide.events.emit("notice:new", {
@@ -1910,7 +1999,7 @@
   /* ── 通知数据 ── */
   async function loadPage(page = 1, renewed = false) {
     const epoch = authEpoch, username = state.username;
-    if (state.fetching && state.noticeFetch?.epoch === epoch && state.noticeFetch?.username === username) return;
+    if (state.fetching && state.noticeFetch?.epoch === epoch && state.noticeFetch?.username === username) return false;
     // 清号后无需等旧网络请求结束；只有拥有本次请求标记的收尾能撤销 fetching。
     const request = { epoch, username };
     state.noticeFetch = request;
@@ -1936,8 +2025,14 @@
       let d;
       try { d = JSON.parse(res.body); } catch { throw new Error("会话已过期，请重新登录"); }
       if (!Array.isArray(d.list)) throw new Error("列表格式异常或会话已过期，请重新登录");
-      const items = d.list;
-      if (page === 1) state.notices = items;
+      const items = d.list.filter(item => item && itemKey(item));
+      if (d.list.length && !items.length) throw new Error("通知列表数据不完整");
+      if (page === 1) {
+        // 满页只代表最近一批，保留下方已读过的旧页和正文。短页则是完整结果。
+        const ids = new Set(items.map(itemKey));
+        const older = items.length >= PAGE_SIZE ? state.notices.filter(item => !ids.has(itemKey(item))) : [];
+        state.notices = items.concat(older).slice(0, PAGE_SIZE * PAGES_MAX);
+      }
       else {
         const ids = new Set(state.notices.map((x) => x.RESOURCE_ID));
         state.notices = state.notices.concat(items.filter((x) => !ids.has(x.RESOURCE_ID)));
@@ -1946,6 +2041,7 @@
       state.page = page;
       state.hasMore = items.length >= PAGE_SIZE && page < PAGES_MAX;
       state.fetchedAt = Date.now();
+      state.fromCache = false;
       state.error = null;
       await saveNoticeCache();
       if (!current()) return false;
@@ -1962,7 +2058,7 @@
     } catch (e) {
       if (!current()) return false;
       // 会话过期先尝试静默续期一次
-      if (!renewed) {
+      if (!renewed && !(typeof navigator !== "undefined" && navigator.onLine === false)) {
         const renewedSession = await silentRenew();
         if (!current()) return false;
         if (renewedSession) {
@@ -1971,10 +2067,9 @@
           return await loadPage(page, true);
         }
       }
-      const error = String(e.message || e);
       const cached = await restoreNoticeCache();
       if (!current()) return false;
-      state.error = cached ? `连接失败，正在显示缓存（${state.fetchedAt ? new Date(state.fetchedAt).toLocaleString("zh-CN") : "更新时间未知"}）。${error}` : error;
+      if (!cached) state.error = String(e.message || e);
       return false;
     } finally {
       if (state.noticeFetch === request) {
@@ -2069,17 +2164,35 @@
     };
   }
 
+  function mergeNoticeDetail(cur, got) {
+    // 正文接口失败时，详情接口仍可能返回非空摘要。摘要仅供首次打开时兜底。
+    if (got.contentError && cur?.content) got.content = cur.content;
+    if (got.attachmentError && !got.attachments.length && cur?.attachments) got.attachments = cur.attachments;
+    return { ...got, detailVersion: got.contentError || got.attachmentError ? 0 : 2 };
+  }
+
   async function loadDetail(rid, force = false) {
     const cur = state.details[rid] || {};
-    if (cur.loading || (!force && (cur.detailVersion === 2 || (!state.token && (cur.content || cur.attachments))))) return;
-    state.details[rid] = { ...cur, loading: true };
+    const saved = cur.content || cur.attachments?.length || cur.detailVersion === 2;
+    if (cur.loading || (!force && (cur.detailVersion === 2 || (!state.token && saved)))) return;
+    if (offline() || (state.fromCache && !state.token)) {
+      if (!saved) state.details[rid] = { error: "这条正文尚未缓存，联网刷新后可查看。" };
+      updateDetail(rid);
+      return;
+    }
+    const epoch = authEpoch, username = state.username;
+    const pending = { ...cur, loading: true };
+    state.details[rid] = pending;
+    const current = () => authCurrent(epoch, username) && state.details[rid] === pending;
     updateDetail(rid);
     try {
       const got = await fetchNoticeContent(rid);
-      state.details[rid] = { ...got, detailVersion: got.contentError || got.attachmentError ? 0 : 2 };
+      if (!current()) return;
+      state.details[rid] = mergeNoticeDetail(cur, got);
       await saveNoticeCache();
     } catch (e) {
-      state.details[rid] = { error: String(e.message || e) };
+      if (!current()) return;
+      state.details[rid] = saved ? { ...cur, contentError: "更新失败，已保留缓存正文。" } : { error: String(e.message || e) };
     }
     updateDetail(rid);
   }
@@ -2147,7 +2260,7 @@
   }
   function paintStatus() {
     if (!ui) return;
-    if (state.fetching && !state.notices.length) { ui.status.innerHTML = "正在拉取通知…"; return; }
+    if (state.fetching && !state.notices.length && !state.fromCache) { ui.status.textContent = "正在拉取通知…"; return; }
     // 登录 / 拉取失败的整条状态行就是刷新入口，点一下重跑 loadPage(1)
     if (state.error) { ui.status.innerHTML = bannerRefreshHtml(state.error, "banner-refresh"); return; }
     const at = state.fetchedAt ? new Date(state.fetchedAt).toTimeString().slice(0, 5) : "—";
@@ -2268,7 +2381,7 @@
             ? `关键词「${esc(state.filter.kw.trim())}」没有匹配的通知${filteredAny ? "（叠加了其他筛选）" : ""}`
             : "没有符合过滤条件的通知")
           + "<br>试试调整筛选条件，或点下面的「恢复默认筛选」"
-        : state.error ? "" : "还没有通知，点上方「刷新」拉取"}</div>`;
+        : state.fromCache ? "上次同步时没有通知。" : state.error ? "" : "还没有通知，点上方「刷新」拉取"}</div>`;
       // 空态也要能自救：没加载完就继续往回拉到出现匹配，别把老数据锁死在分页后面
       if (state.notices.length) {
         const row = document.createElement("div");
@@ -2476,7 +2589,7 @@
     if (box) box.innerHTML = sideHtml();
   }
   async function loadLinkMeta(root, force = false) {
-    if (typeof tide.util?.web?.parseSiteMeta !== "function") return;
+    if (offline() || typeof tide.util?.web?.parseSiteMeta !== "function") return;
     try {
       if (!force) {
         const saved = await tide.storage.get(LINK_META_KEY, null);
@@ -2485,6 +2598,7 @@
     } catch { /* 存储不可用时用内存里的 */ }
     let changed = false;
     for (const item of QUICK_LINKS) {
+      if (root?.isConnected === false || offline()) break;
       if (!item.url) continue;          // `view:` 入口是插件内视图，没有站点可识别
       const cached = linkMeta[item.url];
       if (!force && cached && Date.now() - Number(cached.at || 0) < LINK_META_TTL) continue;
@@ -2975,12 +3089,13 @@
   async function readSavedPassword() {
     if (state.savedPassword) return state.savedPassword;
     if (!state.autoLogin || typeof tide.vault?.get !== "function") return "";
+    const epoch = authEpoch, username = state.username;
     try {
-      state.savedPassword = JSON.parse((await tide.vault.get("secret")) || "null")?.password || "";
-    } catch {
-      state.savedPassword = "";
-    }
-    return state.savedPassword;
+      const secret = JSON.parse((await tide.vault.get("secret")) || "null");
+      if (!authCurrent(epoch, username) || !state.autoLogin) return "";
+      state.savedPassword = savedPasswordFor(secret, username);
+      return state.savedPassword;
+    } catch { return ""; }
   }
 
   /* ── 警大邮箱（Sirius Web）内置网页窗口 ──
@@ -4034,6 +4149,7 @@
   async function loadJwTerm(force = false) {
     if (!force && jwState.term && jwTermFresh(jwState.term)) return jwState.term;
     if (!await ensureJwLogin()) return jwState.term;
+    const data = jwState.data;
     try {
       const res = await tide.http.fetch(state.sid, "POST", JW_NOW_TERM, {
         headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", Referer: JW_INDEX },
@@ -4045,7 +4161,7 @@
       // KSRQ = 学期开始日、JSRQ = 学期结束日。v0.216.0 起把 KSRQ / JSRQ 也留下来：
       // 校历的学期起止是官方值，不再只有「起始日 + 周数」推算。
       // 周数用 JXZS（教学周）而不是 XQZS（学期周，含军训/假期）—— 后者会把教学周次算偏。
-      if (v.DM) jwState.term = { code: v.DM, name: String(v.MC || v.DM), jxStart: String(v.JXZQSRQ || ""),
+      if (data === jwState.data && v.DM) jwState.term = { code: v.DM, name: String(v.MC || v.DM), jxStart: String(v.JXZQSRQ || ""),
         weeks: Number(v.JXZS) || Number(v.XQZS) || 0, termStart: String(v.KSRQ || ""), termEnd: String(v.JSRQ || ""),
         at: Date.now() };
     } catch { /* 学期拿不到不阻塞列表：课次视图退化成「不过滤学期」 */ }
@@ -4067,6 +4183,7 @@
   });
 
   async function jwSaveCache() {
+    if (!state.username || authClearing) return;
     const keep = {};
     for (const k of ["xkTask", "xkResult", "qjRecord", "creditPlan", "creditModule", "grade", "cxCredit", "cxDetail", "room"]) if (Array.isArray(jwState.data[k])) keep[k] = jwState.data[k];
     if (jwState.data.pdataStudy) keep.pdataStudy = jwState.data.pdataStudy;
@@ -4076,8 +4193,11 @@
   }
   async function jwRestoreCache() {
     try {
+      const epoch = authEpoch, username = state.username;
+      if (!username || authClearing) return;
       const c = await tide.storage.get("jwCache", null);
-      if (!c || typeof c !== "object" || (c.username != null && c.username !== state.username)) return;
+      // 旧版没有账号标记的成绩不能安全归属，等本账号重新同步。
+      if (!authCurrent(epoch, username) || c?.username !== username) return;
       // 缓存里的学期只在还作数时采用：否则旧学期的课次/请假会被算成这学期（见 jwTermFresh）
       if (c.term && !jwState.term && jwTermFresh(c.term)) jwState.term = c.term;
       jwState.creditHideDone = c.prefs?.creditHideDone === true;
@@ -4154,35 +4274,38 @@
       jwPaint();
       return;
     }
+    const { data, loading, at, error } = jwState;
     await loadJwTerm(force);
     for (const key of keys) {
+      if (data !== jwState.data) return;
       if (jwState.loading[key]) continue;
       if (!force && Array.isArray(jwState.data[key])) continue;
       // 考试是对象不是数组，上面那个 continue 兜不住它：缓存里已经有安排就直接用缓存，
       // 进页面不再重拉一遍（「刷新」按钮走 force，一次拉全）
       if (!force && key === "exam" && jwState.data.exam?.plans?.length) continue;
-      jwState.loading[key] = true;
-      jwState.error[key] = "";
+      loading[key] = true;
+      error[key] = "";
       jwPaint();
       try {
         // pdata 学情走自己的 token（不经 jeLoad）；它没有数据也算拉成功，
         // 失败只在卡片内部提示，不挂「拉取失败」横幅 —— 它不影响成绩本体。
-        if (key === "pdataStudy") jwState.data.pdataStudy = await jeLoadPdataStudy();
-        else if (key === "exam") jwState.data.exam = await jeLoadExam();
+        if (key === "pdataStudy") data.pdataStudy = await jeLoadPdataStudy();
+        else if (key === "exam") data.exam = await jeLoadExam();
         else {
           // 课次一次拉「整学期」（实测 222 节），今天/本周在渲染时切，避免每切一次打一次接口
           const groups = key === "qjCourse" && jwState.term?.code
             ? [{ type: "and", value: [{ code: "XNXQ_CODE", type: "=", value: jwState.term.code, cn: "and" }] }]
             : [];
           // 自习室带日期维度（RQ 占位符换成选中那天）；其它功能没有这个参数，原样不传
-          jwState.data[key] = await jeLoad(key, groups, key === "room" ? { date: jwState.roomDate } : undefined);
+          data[key] = await jeLoad(key, groups, key === "room" ? { date: jwState.roomDate } : undefined);
         }
-        jwState.at[key] = Date.now();
+        at[key] = Date.now();
       } catch (e) {
-        jwState.error[key] = String(e?.message || e);
+        error[key] = String(e?.message || e);
       }
-      jwState.loading[key] = false;
+      loading[key] = false;
     }
+    if (data !== jwState.data) return;
     await jwSaveCache();
     jwPaint();
   }
@@ -5973,10 +6096,17 @@
     jwMounted.set(cfg.id, { el, cfg });
     bindSide(el);
     loadLinkMeta(el);
-    const openLogin = async () => {
-      await prepareLoginForm();
+    const showCache = () => {
+      if (!el.isConnected || !cfg.keys.some(key => Array.isArray(jwState.data[key]) || (key === "exam" && jwState.data.exam?.plans?.length))) return false;
+      el.innerHTML = jwShellHtml(cfg);
+      bindSide(el);
+      for (const key of cfg.keys) jwState.error[key] = "离线缓存 · " + jwAt(key);
+      jwPaint();
+      return true;
+    };
+    const openLogin = () => {
       if (!el.isConnected) return;
-      paintLogin(el, loginHint?.msg || "", {
+      paintLogin(el, offline() ? "当前离线，此页尚无可用缓存。" : loginHint?.msg || "", {
         prefillCode: loginHint?.code || "",
         onDone: () => {
           el.innerHTML = jwShellHtml(cfg);
@@ -5984,13 +6114,8 @@
           loadLinkMeta(el);
           jwEnsureKeys(cfg.keys, true);
         },
-        onFailure: () => {
-          if (!cfg.keys.some(key => Array.isArray(jwState.data[key]))) return false;
-          el.innerHTML = jwShellHtml(cfg);
-          bindSide(el);
-          jwPaint();
-          return true;
-        },
+        onCache: showCache,
+        onFailure: showCache,
       });
     };
     // 刷新必须「一按就有动静」：真机（尤其 APK）上取一次数可能要好几秒，
@@ -6251,8 +6376,13 @@
       jwToggleExamCard(e.target);
     });
     (async () => {
-      await loadPrefs();
+      await loadPrefs({ readPassword: !offline() });
       await jwRestoreCache();
+      if (!el.isConnected) return;
+      if (offline()) {
+        if (!showCache()) openLogin();
+        return;
+      }
       jwPaint();
       jwSyncRoomGlow(el);
       jwApplyRoomFilter(el);
@@ -6266,20 +6396,7 @@
       if (!jwLive() && el.isConnected && cfg.keys.some(key => Array.isArray(jwState.data[key]) || (key === "exam" && jwState.data.exam?.plans?.length))) {
         for (const key of cfg.keys) jwState.error[key] = `登录失败，正在显示缓存（${jwAt(key)}）；点这条横幅或上方「刷新」可重试，需要重新登录时点「重新登录」。`;
         jwPaint();
-      } else if (!jwLive() && el.isConnected) {
-        await prepareLoginForm();
-        paintLogin(el, loginHint?.msg || "", {
-          prefillCode: loginHint?.code || "",
-          // 只换回页面内容，不重跑 mountJwView：那两个 el 上的监听器挂在容器本身，
-          // 再挂一遍会让「刷新」一次点触发两轮拉取。
-          onDone: () => {
-            el.innerHTML = jwShellHtml(cfg);
-            bindSide(el);
-            loadLinkMeta(el);
-            jwEnsureKeys(cfg.keys);
-          },
-        });
-      }
+      } else if (!jwLive() && el.isConnected) openLogin();
     })();
     return () => { jwMounted.delete(cfg.id); };
   }
@@ -6487,8 +6604,10 @@
     return det && det.content ? det : null;
   }
   async function awDetailFetch(rid) {
+    const epoch = authEpoch, username = state.username;
     const got = await fetchNoticeContent(rid);
-    state.details[rid] = { ...got, detailVersion: got.contentError || got.attachmentError ? 0 : 2 };
+    if (!authCurrent(epoch, username)) throw new Error("账号已切换");
+    state.details[rid] = mergeNoticeDetail(state.details[rid], got);
     return state.details[rid];
   }
 
@@ -6664,6 +6783,8 @@
     } catch { /* 写盘失败不影响本次阅读 */ }
   }
   async function restoreAwardCache() {
+    const epoch = authEpoch, username = state.username;
+    if (!username) return false;
     try {
       const cache = await cacheStore.get(AWARD_CACHE_KEY, null);
       if (!cache || cache.username !== state.username || !Array.isArray(cache.records) || !cache.records.length) return false;
@@ -6671,6 +6792,7 @@
       // 直接作废：这一轮重新扫一遍正文，榜单才是干净的。
       if (Number(cache.ver) !== AWARD_CACHE_VER) return false;
       const mod = await ensureAwardPanel();
+      if (!authCurrent(epoch, username)) return false;
       awState.records = cache.records;
       awState.board = mod.buildAwardBoard(cache.records);
       awState.syncedAt = Number(cache.syncedAt) || 0;
@@ -6777,7 +6899,7 @@
       awState.records = records;
       awState.board = mod.buildAwardBoard(records);
       awState.syncedAt = Date.now();
-      await saveAwardCache();
+      await Promise.all([saveAwardCache(), saveNoticeCache()]);
       if (sessionLost) awState.sessionOk = false;   // 会话中途丢了：下一次刷新重新走登录链
       if (failed) awState.error = `${failed} 条通知的正文没读到（网络或会话中断），名单可能不全，点这条状态行可重试。`;
       // 这一轮真跑完了：盘上的缓存就是本轮产物，「缓存直出」的说明与欠下的那次同步都该销账。
@@ -6800,7 +6922,23 @@
   }
   /* 「确保会话就绪，否则把人工登录摆出来」。awStart 与「刷新名单」共用这一段：
       缓存新鲜期让 awStart 跳过了它，所以点刷新时必须自己能把会话建起来，不能指望开局铺过路。 */
+  async function showAwardCache(el) {
+    if (!await restoreAwardCache() || !el.isConnected) return false;
+    awState.cacheOnly = true;
+    awState.wantSync = false;
+    awState.progress = ""; awState.error = "";
+    el.innerHTML = awShellHtml();
+    bindSide(el);
+    awPaint(el);
+    return true;
+  }
+
   async function awEnsureReady(el) {
+    if (offline()) {
+      awState.error = awState.board ? "当前离线，正在显示上次同步的名单。" : "当前离线，联网后可同步名单。";
+      awPaint(el);
+      return false;
+    }
     if (!state.token) { awState.progress = "正在恢复登录状态…"; awPaint(el); }
     let ok = false;
     try {
@@ -6816,22 +6954,29 @@
     if (!el.isConnected) return false;
     if (!ok) {
       awState.progress = "";
-      await prepareLoginForm();
-      if (!el.isConnected) return false;
+      if (await showAwardCache(el) || !el.isConnected) return false;
       paintLogin(el, loginHint?.msg || "", {
         prefillCode: loginHint?.code || "",
         // 只换回页面内容，不重跑 mountAwardView：容器上的监听器挂在 el 本身，再挂一遍会双触发。
         // 登录成功说明用户本来就要看数据，把「欠一次同步」记下来，免得回来又被新鲜期挡回去。
         onDone: () => { awState.wantSync = true; awRemount(el); },
-        onFailure: () => false,
+        onCache: () => showAwardCache(el),
       });
       return false;
     }
     return true;
   }
   async function awStart(el) {
-    try { await ensureAwardPanel(); } catch { awPaint(el); return; }
+    try { await Promise.all([ensureAwardPanel(), loadPrefs({ readPassword: !offline() })]); }
+    catch { awPaint(el); return; }
     const fromCache = await restoreAwardCache();
+    if (!el.isConnected) return;
+    if (!fromCache) { awState.board = null; awState.records = []; awState.syncedAt = 0; }
+    if (offline() && fromCache) {
+      awState.cacheOnly = true; awState.progress = ""; awState.error = "";
+      awPaint(el);
+      return;
+    }
     // 新鲜期内只画缓存，不自动整轮重爬：这一页一轮要读上百条正文 + 附件，一分钟起步，
     // 而名单一个月才变几次。用户点「刷新名单」（wantSync）时无条件放行。
     // 先判后画：cacheOnly 一旦成立，状态行要立刻是「本机缓存 · …」那一句，不能先闪一次同步口径。
@@ -6850,13 +6995,12 @@
     el.innerHTML = awShellHtml();
     bindSide(el);
     loadLinkMeta(el);
-    const openLogin = async () => {
-      await prepareLoginForm();
+    const openLogin = () => {
       if (!el.isConnected) return;
       paintLogin(el, loginHint?.msg || "", {
         prefillCode: loginHint?.code || "",
         onDone: () => awRemount(el),
-        onFailure: () => false,
+        onCache: () => showAwardCache(el),
       });
     };
     el.addEventListener("click", async (e) => {
@@ -7392,20 +7536,22 @@
 
   function paintLogin(el, errMsg, opts = {}) {
     const hasSaved = !!state.username;
+    el.scrollTop = 0;
     const canVault = typeof tide.vault?.get === "function";
     el.innerHTML = `<div class="${sideShellClass()}">
       <aside class="pp-side" data-side>${sideHtml()}</aside>${sideToggleHtml()}
       <div class="pp-main"><div class="pp-login">
-      <h3>登录智慧警大门户</h3>
-      <div class="d">中国人民警察大学统一门户（portal-jw.cppu.edu.cn）。系统会先自动恢复上次会话，失败后自动识别验证码完成登录；都行不通才需要在这里核对信息。</div>
-      <div class="d"><b>自动登录状态：</b>记住账号 ${state.rememberUsername ? "✓" : "✗"} · 票据静默续期 ✓ · 加密保存密码 ${state.autoLogin && canVault ? "✓" : "✗"} · 验证码自动识别 ✓</div>
-      ${hasSaved ? `<div class="saved">已自动填入账号 ${esc(state.username)}${state.autoLogin && state.savedPassword ? "与保存的密码" : ""}。${loginAtText()}验证码会自动识别预填，核对无误直接点「登 录」即可。</div>` : ""}
+      <h3>智慧警大登录</h3>
+      <div class="d">学校统一身份认证 · 验证码自动识别 ✓</div>
+      <button type="button" class="pp-btn pp-cache-btn" data-offline-cache>查看离线缓存</button>
+      <div class="err" role="status" data-err>${esc(errMsg || "")}</div>
+      ${hasSaved && state.loginAt ? `<div class="saved">${loginAtText()}</div>` : ""}
       <label>学号 / 用户名</label><input data-u aria-label="学号 / 用户名" type="text" value="${esc(state.username)}" autocomplete="off">
       <label>密码</label><input data-p aria-label="密码" type="password" autocomplete="current-password" value="${esc(state.autoLogin ? state.savedPassword : "")}">
       <label>验证码</label>
       <div class="pp-caprow">
         <input data-code aria-label="验证码" type="text" maxlength="4" placeholder="4 位字符" value="${esc(opts.prefillCode || "")}">
-        <div class="capbox" data-capbox title="点击更换"><img data-cap src="${esc(state.captcha)}"><small>看不清？点图换一张</small></div>
+        <button type="button" class="capbox" data-capbox title="更换验证码"><img data-cap alt="验证码"><small>点击获取验证码</small></button>
       </div>
       <div class="row" style="margin-top:12px;gap:12px;align-items:center;flex-wrap:wrap">
         <label class="pp-toggle ${state.rememberUsername ? "on" : ""}" data-remember><i></i>记住账号</label>
@@ -7414,9 +7560,8 @@
         ${state.autoLogin && canVault ? `<span data-clearauth style="font-size:calc(12px * var(--ui-text-scale));color:#7E8B94;cursor:pointer">清除保存的密码</span>` : ""}
       </div>
       ${loginSettingsHtml()}
-      <button class="submit" data-go style="width:100%;height:40px;border-radius:10px;background:#0F4C5C;color:#fff;font-size:calc(14px * var(--ui-text-scale));font-weight:600;margin-top:14px;cursor:pointer">登 录</button>
-      <div class="err" data-err>${esc(errMsg || "")}</div>
-      <div class="sec">开启「记住密码并自动登录」后，密码与门户会话票据会加密保存在本机密钥库（AES-256-GCM），下次打开自动登录、直达通知列表；不会进入数据备份、同步或其他插件。关闭后只记住账号，密码仅本次内存使用。</div>
+      <button class="submit" type="button" data-go>登录</button>
+      <div class="sec">开启自动登录后，密码和登录凭据会加密保存在本机密钥库中。</div>
       </div></div>
     </div>`;
     bindSide(el);
@@ -7430,12 +7575,40 @@
     const rememberEl = el.querySelector("[data-remember]");
     const autoEl = el.querySelector("[data-autologin]");
     bindLoginSettings(el);
+    let loggingIn = false;
+    const cacheButton = el.querySelector("[data-offline-cache]");
+    cacheButton.addEventListener("click", async () => {
+      if (loggingIn || cacheButton.disabled) return;
+      if (!state.username || userEl.value.trim() !== state.username) {
+        errEl.textContent = "只能查看本机已记住账号的缓存。请先联网登录该账号。";
+        return;
+      }
+      cacheButton.disabled = true;
+      userEl.disabled = true;
+      try {
+        const opened = opts.onCache ? await opts.onCache() : await showNoticeCache(el);
+        if (!opened) errEl.textContent = "当前账号尚无本页缓存，请联网同步一次。";
+      } catch {
+        errEl.textContent = "缓存读取失败，请重试。";
+      } finally {
+        cacheButton.disabled = false;
+        userEl.disabled = false;
+      }
+    });
+    const syncCaptcha = () => {
+      if (state.captcha) capImg.src = state.captcha;
+      else capImg.removeAttribute("src");
+      capImg.nextElementSibling.textContent = state.captcha ? "点击换一张" : "点击获取验证码";
+    };
+    syncCaptcha();
     el.querySelector("[data-capbox]").addEventListener("click", async () => {
       if (loggingIn || loginBusy) return;
-      errEl.textContent = "正在换验证码…";
+      if (offline()) { errEl.textContent = "当前离线，请联网后重试。"; return; }
+      errEl.textContent = "正在获取验证码…";
       try {
+        if (!state.pending?.execution) state.pending = { execution: await fetchLoginHtml() };
         const url = await fetchCaptcha();
-        if (capImg) capImg.src = url;   // 直接更新登录表单里的验证码图
+        syncCaptcha();
         errEl.textContent = "";
         // 换图后同样自动识别预填
         const ocr = await OCR.recognize(url);
@@ -7464,7 +7637,7 @@
         await clearSavedLogin();
         passEl.value = ""; codeEl.value = "";
         await prepareLoginForm();
-        if (capImg) capImg.src = state.captcha || "";
+        syncCaptcha();
       }
       tide.notify(state.autoLogin ? "已开启记住密码并自动登录" : "已关闭自动登录，并清除保存的密码");
     });
@@ -7475,7 +7648,7 @@
       tide.storage.set("username", "");
       userEl.value = ""; passEl.value = ""; codeEl.value = "";
       await prepareLoginForm();
-      if (capImg) capImg.src = state.captcha || "";
+      syncCaptcha();
       userEl.focus();
     });
     el.querySelector("[data-clearauth]")?.addEventListener("click", async () => {
@@ -7484,13 +7657,13 @@
       passEl.value = "";
       codeEl.value = "";
       await prepareLoginForm();
-      if (capImg) capImg.src = state.captcha || "";
+      syncCaptcha();
       tide.notify(cleared ? "已清除保存的密码与会话票据" : "内存登录已清除，但本机密钥库删除失败，请重试");
     });
 
-    let loggingIn = false;
     const doLogin = async () => {
-      if (loggingIn || loginBusy) return;
+      if (loggingIn || loginBusy || cacheButton.disabled) return;
+      if (offline()) { errEl.textContent = "当前离线，请联网后登录。"; return; }
       const username = userEl.value.trim();
       const password = passEl.value;
       const code = codeEl.value.trim();
@@ -7507,12 +7680,12 @@
           onRetry: message => { errEl.textContent = message; },
           isActive: () => authCurrent(loginEpoch) && el.isConnected !== false && el.querySelector("[data-err]") === errEl });
         if (!authCurrent(loginEpoch) || el.isConnected === false || el.querySelector("[data-err]") !== errEl) return;
-        if (state.username !== username) {
-          state.notices = []; state.details = {}; state.fetchedAt = 0;
-          for (const key of Object.keys(jwState.data)) jwState.data[key] = null;
-          jwState.at = {}; jwState.error = {}; jwState.term = null;
-        }
+        if (state.username !== username) resetAccountData();
         state.username = username;
+        const seen = await readSeen(username);
+        if (!authCurrent(loginEpoch, username)) return;
+        state.seen = seen;
+        state.fromCache = false; state.error = null;
         passwordLoginFailure = null;
         if (state.rememberUsername) tide.storage.set("username", username);
         else tide.storage.set("username", "");
@@ -7533,8 +7706,8 @@
         loadPage(1);
       } catch (e2) {
         if (el.isConnected === false || el.querySelector("[data-err]") !== errEl) return;
-        if (username === state.username && (opts.onFailure ? opts.onFailure() : !opts.onDone && await showNoticeCache(el, loginErrorText(e2)))) return;
-        if (capImg) capImg.src = state.captcha || "";
+        if (username === state.username && (opts.onFailure ? opts.onFailure() : !opts.onDone && await showNoticeCache(el))) return;
+        syncCaptcha();
         if (e2 && e2.fatal) { errEl.textContent = e2.fatal; }
         else {
         errEl.innerHTML = esc((e2 && e2.retry) || e2.message || "登录失败") +
@@ -7562,12 +7735,14 @@
         if (e.key === "Enter") doLogin();
       });
     }
-    setTimeout(() => (hasSaved && state.savedPassword ? codeEl : userEl).focus(), 0);
+    if (!window.matchMedia?.("(pointer: coarse)").matches && !offline()) {
+      setTimeout(() => (hasSaved && state.savedPassword ? codeEl : userEl).focus({ preventScroll: true }), 0);
+    }
 
     // 首次进入：拉登录页 + 验证码，并自动识别预填
     (async () => {
       try {
-        if (loginBusy || loggingIn) return;
+        if (offline() || loginBusy || loggingIn) return;
         await newSession();
         if (loginBusy || loggingIn) return;
         if (!state.pending?.execution || !state.captcha) {
@@ -7575,13 +7750,13 @@
           await fetchCaptcha();
         }
         if (el.isConnected === false || el.querySelector("[data-code]") !== codeEl) return;
-        if (capImg) capImg.src = state.captcha || "";
+        syncCaptcha();
         if (!codeEl.value) {
           const ocr = await OCR.recognize(state.captcha).catch(() => null);
           if (ocr?.code) { codeEl.value = ocr.code; state._manualSamples = ocr.samples; state._manualCode = ocr.code; }
         }
       } catch (e) {
-        errEl.textContent = e.message || e;
+        if (!errEl.textContent) errEl.textContent = "连接失败，联网后点击验证码重试。";
       }
     })();
   }
@@ -7590,7 +7765,7 @@
     el.innerHTML = `<div class="${sideShellClass()}">
       <aside class="pp-side" data-side>${sideHtml()}</aside>${sideToggleHtml()}
       <div class="pp-main"><div class="pp-wrap">
-      <div class="pp-toolbar">
+      <div class="pp-toolbar pp-notice-tools">
         <button class="pp-btn pri" data-refresh>刷新</button>
         <span class="pp-kwbox"><span class="pp-kw-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg></span><input class="pp-kw" data-kw type="text" aria-label="关键词过滤：标题 / 发布人 / 单位 / 分类" title="关键词过滤：标题 / 发布人 / 单位 / 分类" placeholder=""></span>
         <label class="pp-toggle" data-ar title="打开插件期间每 10 分钟自动同步一次"><i></i>自动刷新</label>
@@ -7629,7 +7804,11 @@
     let kwTimer = null;
     ui.kw.addEventListener("input", () => {
       clearTimeout(kwTimer);
-      kwTimer = setTimeout(() => { state.filter.kw = ui.kw.value; saveFilter(); paintAll(); }, 200);
+      const input = ui.kw;
+      kwTimer = setTimeout(() => {
+        if (ui?.kw !== input || !input.isConnected) return;
+        state.filter.kw = input.value; saveFilter(); paintAll();
+      }, 200);
     });
     ui.kw.addEventListener("keydown", (e) => e.stopPropagation());
     ui.hs.addEventListener("click", () => { state.filter.hideSeen = !state.filter.hideSeen; saveFilter(); paintChips(); paintList(true); });
@@ -7641,13 +7820,9 @@
       tide.notify(state.autoRefresh ? "已开启自动刷新：每 10 分钟同步警大通知" : "已关闭警大通知自动刷新");
     });
     el.querySelector("[data-filter-reset]").addEventListener("click", () => resetFilter());
-    el.querySelector("[data-refresh]").addEventListener("click", () => {
-      // 刷新要重新走会话校验 + 拉第一页（+ 新通知广播），几秒钟里只有状态条在动。
-      const release = waitMask("正在刷新门户通知…");
-      loadPage(1).finally(release);
-    });
-    // 错误状态行整条也是刷新入口（v0.190.0）：状态行每次重绘都会换掉里面的按钮，所以挂在容器上做委托
-    ui.status.addEventListener("click", (e) => { if (e.target.closest("[data-banner-refresh]")) loadPage(1); });
+    const refresh = () => refreshNotices(el);
+    el.querySelector("[data-refresh]").addEventListener("click", refresh);
+    ui.status.addEventListener("click", (e) => { if (e.target.closest("[data-banner-refresh]")) refresh(); });
     // 下拉是原生 <details>，点开面板后点旁边不会自己收 —— 在文档级捕获外面的按下，替它收起
     if (filterOutsideHandler) document.removeEventListener("pointerdown", filterOutsideHandler, true);
     filterOutsideHandler = (e) => {
@@ -7657,14 +7832,13 @@
     document.addEventListener("pointerdown", filterOutsideHandler, true);
     el.querySelector("[data-award]").addEventListener("click", () => tide.util.navigate("plug:cppu-award"));
     el.querySelector("[data-relogin]").addEventListener("click", () => {
-      stopAutoRefresh();
-      state.token = ""; state.notices = []; state.details = {}; state.expanded.clear(); state.pending = null; state.captcha = ""; state.sid = null; ui = null;
-      paintLogin(el);
+      openNoticeLogin(el);
     });
 
-    io = new IntersectionObserver((entries) => {
+    io?.disconnect();
+    io = typeof IntersectionObserver === "function" ? new IntersectionObserver((entries) => {
       if (entries.some((x) => x.isIntersecting) && sentinelCb) sentinelCb();
-    }, { root: el, rootMargin: "320px" });
+    }, { root: el, rootMargin: "320px" }) : null;
 
     ui.list.addEventListener("click", async (e) => {
       const card = e.target.closest(".pp-card");
@@ -7701,55 +7875,112 @@
 
     paintAll();
     startAutoRefresh(el);
-    if (!state.notices.length && !state.fetching && state.token && !state.error) loadPage(1);
     bindSide(el);
     loadLinkMeta(el);
   }
 
+  function detachNoticeList() {
+    stopAutoRefresh();
+    io?.disconnect();
+    io = null;
+    sentinelCb = null;
+    ui = null;
+    if (filterOutsideHandler) document.removeEventListener("pointerdown", filterOutsideHandler, true);
+    filterOutsideHandler = null;
+  }
+
+  function openNoticeLogin(el, message = "") {
+    // 手动登录接管后，迟到的自动恢复不能再把表单换掉。
+    authEpoch++;
+    delete el.dataset.refreshing;
+    restorePending = null; sidPending = null;
+    state.noticeFetch = null; state.fetching = false;
+    state.token = ""; state.sid = null; state.pending = null; state.captcha = "";
+    state.notices = []; state.details = {}; state.expanded.clear();
+    state.fetchedAt = 0; state.fromCache = false; state.error = null;
+    detachNoticeList();
+    paintLogin(el, message);
+  }
+
+  async function refreshNotices(el, restored) {
+    if (!el.isConnected || el.dataset.refreshing) return;
+    if (state.fetching) return;
+    if (offline()) {
+      if (ui?.status) {
+        state.error = state.fromCache ? cacheStatus() : "网络已断开，已保留当前通知。";
+        paintStatus();
+        tide.notify("当前离线，联网后可刷新");
+      }
+      return;
+    }
+    const epoch = authEpoch;
+    const active = () => el.isConnected && authCurrent(epoch);
+    const button = el.querySelector("[data-refresh]");
+    el.dataset.refreshing = "1";
+    if (button) { button.disabled = true; button.textContent = "刷新中"; }
+    try {
+      if (state.token && !state.fromCache && !restored) { await loadPage(1); return; }
+      // 恢复网络时可能没有 sid。沿用打开插件时的登录流程，不能直接请求列表。
+      const session = restored || restoreCookies().catch(() => false);
+      await readSavedPassword();
+      if (!active()) return;
+      const hasSession = await session;
+      if (!active()) return;
+      if (hasSession || state.token || state.username) {
+        if (await autoLogin(el, hasSession) || !active()) return;
+      }
+      if (active()) paintLogin(el, loginHint?.msg || "", { prefillCode: loginHint?.code || "" });
+    } catch (error) {
+      if (active() && !await showNoticeCache(el) && active()) paintLogin(el, loginErrorText(error));
+    } finally {
+      if (active()) {
+        delete el.dataset.refreshing;
+        if (button) { button.disabled = false; button.textContent = "刷新"; }
+      }
+    }
+  }
+
   function render(el) {
     let disposed = false;
-    cacheFirstPaint = false;
-    stopAutoRefresh();
+    detachNoticeList();
     ensureStyle();
-    el.innerHTML = `<div class="${sideShellClass()}"><aside class="pp-side" data-side>${sideHtml()}</aside>${sideToggleHtml()}<div class="pp-main">`
-      + `<div style="padding:30px;text-align:center;color:#A9B2BA;font-size:calc(12.5px * var(--ui-text-scale))">正在恢复登录状态…</div>`
-      + `</div></div>`;
-    bindSide(el);
-    loadLinkMeta(el);
-    // 整页等待：loadPrefs → 验票据/自动登录 → 首屏数据，走完才撤蒙版（抛错也撤）。
-    const releaseWait = waitMask("正在载入警大门户通知…");
-    // 偏好走 storage、票据走密钥库，是两条互不依赖的通道：并发取，autoLogin 直接用读好的
-    // 那份，首屏少一个串行往返；票据读失败只当「没存过」，不影响下面的兜底链路。
-    // 预热正在换票时必须排在它后面读 —— 两边各自 restore 一个新会话，会把 state.sid 中途换掉。
+    el.innerHTML = '<div class="pp-loading" role="status">正在读取通知…</div>';
+    const releaseWait = waitMask("正在读取本机通知…");
     const waitingWarm = warmBusy && warmPromise ? warmPromise.catch(() => {}) : Promise.resolve();
-    const sessionReady = waitingWarm.then(() => restoreCookies()).catch(() => false);
+    const sessionReady = waitingWarm.then(() => offline() ? false : restoreCookies()).catch(() => false);
     state.viewOpen++;
-    loadPrefs().then(async () => {
+    const reconnect = () => {
       if (disposed) return;
-      // ① 手里有上次的列表就先把内容画上屏（stale-while-revalidate，与「学生成长」v1.58.0 同口径）：
-      //    过去 render 无论有没有缓存都挂整屏蒙版等完登录 + 首屏请求，二次进入也要空等一个往返。
-      //    缓存按账号隔离（restoreNoticeCache 里比 username），换账号不会串台；画完立刻撤蒙版，
-      //    下面的校验/登录/刷新在后台跑，数据回来只重画内容（paintAfterLoad）。
-      cacheFirstPaint = false;
-      if (await restoreNoticeCache() && !disposed) {
-        cacheFirstPaint = true;
-        buildMain(el);
-        releaseWait();
+      if (el.querySelector(".pp-login")) {
+        if (!state.captcha && !loginBusy) el.querySelector("[data-capbox]")?.click();
+      } else if (state.fromCache && state.autoRefresh) refreshNotices(el);
+    };
+    window.addEventListener("online", reconnect);
+    loadPrefs({ readPassword: false }).then(async () => {
+      if (disposed) return;
+      const cached = await restoreNoticeCache();
+      if (disposed) return;
+      if (cached) buildMain(el);
+      else if (offline()) paintLogin(el, "当前离线，此账号还没有缓存的通知。请联网后登录同步。");
+      else {
+        el.innerHTML = '<div class="pp-loading"><span role="status">正在恢复登录状态…</span><button class="pp-btn" type="button" data-manual-login>手动登录</button></div>';
+        el.querySelector("[data-manual-login]").onclick = () => openNoticeLogin(el);
       }
-      if (disposed) return;
-      // 每次进入都重新验证票据，避免插件在应用内放置较久后拿着过期 token 直接进空列表。
-      // 自动登录三级链路：恢复票据静默续期 → 保存的密码 + 验证码识别 → 人工表单（预填）
-      let ok = false;
-      try { ok = await autoLogin(el, sessionReady); }
-      catch (error) { ok = await showNoticeCache(el, loginErrorText(error)); }
-      if (disposed) return;
-      // autoLogin 失败路径里已经 paintLogin（含预填）；这里只兜「无凭据直接表单」
-      if (!ok && !el.querySelector(".pp-login")) {
-        await prepareLoginForm();
-        paintLogin(el, "");
-      }
+      // 蒙版只覆盖本机读盘。网络不可用或一直没有响应时，仍可读缓存、切页或手动登录。
+      releaseWait();
+      if (!offline()) await refreshNotices(el, sessionReady);
+    }).catch(() => {
+      if (!disposed) paintLogin(el, "读取通知失败，请重新登录或重试离线缓存。");
     }).finally(releaseWait);
-    return () => { if (!disposed) state.viewOpen--; disposed = true; releaseWait(); stopAutoRefresh(); io?.disconnect(); };
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      state.viewOpen--;
+      window.removeEventListener("online", reconnect);
+      releaseWait();
+      detachNoticeList();
+      state.noticeFetch = null; state.fetching = false;
+    };
   }
 
   /* 警大校历（v0.216.0 从独立插件 cppu-calendar 并进来）：视图主体在 calendar.js，

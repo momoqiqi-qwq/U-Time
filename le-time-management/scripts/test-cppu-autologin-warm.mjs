@@ -390,20 +390,13 @@ assert.ok(
    中途把 state.sid 换掉，续期就跑到别人的会话上去了。这段藏在 DOM 装配里没法单测，
    用一条定死的源码契约兜住（改写成别的时序会立刻红）。 */
 assert.ok(
-  /const waitingWarm = warmBusy && warmPromise \? warmPromise\.catch\(\(\) => \{\}\) : Promise\.resolve\(\);[\s\S]{0,200}?const sessionReady = waitingWarm\.then\(\(\) => restoreCookies\(\)\)/.test(source),
+  /const waitingWarm = warmBusy && warmPromise \? warmPromise\.catch\(\(\) => \{\}\) : Promise\.resolve\(\);[\s\S]{0,200}?const sessionReady = waitingWarm\.then\(\(\) => offline\(\) \? false : restoreCookies\(\)\)/.test(source),
   'render 必须先等预热收尾再读票据，不能两条链路各建一个会话',
 );
 
-/* 通知首屏 stale-while-revalidate：手里有本地缓存就先画内容、立刻撤蒙版，票据校验与拉取
-   在后台跑；数据回来只重画内容（paintAfterLoad）而不是 buildMain 重建整页。两段都在 DOM
-   装配里，同样用源码契约钉住。 */
-assert.ok(
-  /cacheFirstPaint = false;\s*if \(await restoreNoticeCache\(\) && !disposed\) \{\s*cacheFirstPaint = true;\s*buildMain\(el\);\s*releaseWait\(\);/.test(source),
-  'render 必须先用缓存画首屏并立刻撤蒙版，再去校验票据',
-);
-assert.ok(
-  /function paintAfterLoad\(el\) \{\s*if \(cacheFirstPaint && el && el\.isConnected\) \{ paintAll\(\); return; \}\s*buildMain\(el\);/.test(source),
-  '缓存先上屏时数据回来只重画内容，不重建整页（重建会把阅读位置拽回顶部）',
-);
+// 读盘后立即放开页面，缓存和登录状态的切换不能重建正在阅读的列表。
+const renderSource = slice('  function render(el) {', '  /* 警大校历（');
+assert.match(renderSource, /const cached = await restoreNoticeCache\(\);[\s\S]*?if \(cached\) buildMain\(el\);[\s\S]*?releaseWait\(\);\s*if \(!offline\(\)\) await refreshNotices\(el, sessionReady\);/);
+assert.match(source, /if \(ui\?\.list && el\.contains\(ui\.list\)\) \{ paintAll\(\); return; \}\s*buildMain\(el\);/);
 
 console.log('PASS: cppu 自动登录预热 / 验证码重认 / 并发取票据 / 通知首屏缓存先上屏');

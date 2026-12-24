@@ -19,7 +19,9 @@ import { isPluginPinned, pinnedOrderOf, setPinnedPluginOrder, togglePluginPin } 
 import { hasNavOverride, navDisplayIcon, navDisplayName, navDisplayOutlineIcon, resetNavOverride, setNavOverride } from "./navAppearance.js";
 import { PLUGIN_SHORTCUT_MODIFIER, attachPluginShortcutKeys, computePluginShortcutMap, effectivePluginShortcutLetter, getPluginShortcutCustoms, normalizeShortcutLetter, setPluginShortcut } from "./pluginShortcuts.js";
 import { pluginShortcutEntries } from "./pluginShortcutEntries.js";
-import { getUiPreferences, coreViewIds } from "./uiPreferences.js";
+import { getUiPreferences, setUiPreferences, coreViewIds } from "./uiPreferences.js";
+// 「我是 CPPU 学生」（v0.305.0）：警大系插件的显示门。口径与零依赖的约定见该模块头部。
+import { filterCppuPluginViews, isCppuViewVisible, isCppuViewId, cppuStudentEnabled } from "./cppuStudentMode.js";
 import { setPrivacyMask } from "./privacyMask.js";
 import { listRailActions, normalizeRailActionOrder, registerRailAction, slotIndexFor } from "./railActions.js";
 import { closeLayer, enterPage, fadeAway, flipByKey, foldClose, foldOpen, observePluginMotion, reducedMotion, removeWithMotion } from "./motion.js";
@@ -50,6 +52,9 @@ let activeView = null;
 let marketQuery = "";
 let marketFilter = "all";
 let marketSearchOpen = false;
+// v0.305.0：「我是 CPPU 学生」的偏好监听只需要挂一次（renderShell 理论上只跑一次，
+// 但这条守卫让重复调用也不会叠出第二份监听 —— 叠了就会一次开关重绘两遍侧栏）。
+let cppuPrefsListenerBound = false;
 function ensureActiveView() {
   if (activeView === null) {
     const prefs = getUiPreferences();
@@ -59,7 +64,10 @@ function ensureActiveView() {
     const core = coreViewIds();
     if (fixedStart && core.includes(fixedStart)) activeView = fixedStart;
     else if (core.includes(saved)) activeView = saved;
-    else if (typeof saved === "string" && saved.startsWith("plug:")) activeView = saved;
+    // v0.305.0：上次停在警大某个视图、而「我是 CPPU 学生」是关的 → 不恢复它
+    // （否则启动就落在一个侧栏上根本找不到入口的页面上）。门开着照旧。
+    else if (typeof saved === "string" && saved.startsWith("plug:")
+      && (!isCppuViewId(saved) || cppuStudentEnabled(prefs))) activeView = saved;
     else activeView = "quadrant";
   }
   return activeView;
@@ -123,12 +131,15 @@ function moveTopbarPart(order) {
 function viewDef(id) {
   if (id.startsWith("plug:")) {
     const v = pluginViews.find((x) => `plug:${x.id}` === id);
+    // v0.305.0：警大系视图在「我是 CPPU 学生」关着时等同于不存在 —— 返回 null 后
+    // switchTo / ensureActiveView / 手机底栏那几处已有的兜底会把人送回核心页。
+    if (!v || !isCppuViewVisible(v.pluginId, getUiPreferences())) return null;
     // 插件视图副标题不放 manifest.description（长简介会把桌面标题卡撑爆、名称被裁），
     // 顶栏只保留插件名称；核心视图的短文案副标题不受影响。
     // iconKey = 视图 id：同一插件的不同分类在侧栏各用各的图标（v0.216.0）。
     // 过去 icon 取 PLUGIN_ICONS[pluginId] || v.icon，而 navBtn 又用插件 id 取图，
     // 于是 cppu-notify 的七个分类在侧栏长得一模一样。
-    return v ? { id, icon: PLUGIN_ICONS[v.pluginId] || v.icon || "puzzle-piece", iconKey: v.id, title: pluginDisplayName(v.pluginId, v.title), sub: "", pluginView: v } : null;
+    return { id, icon: PLUGIN_ICONS[v.pluginId] || v.icon || "puzzle-piece", iconKey: v.id, title: pluginDisplayName(v.pluginId, v.title), sub: "", pluginView: v };
   }
   // v0.52.0：核心视图按平台裁剪 —— 移动端查不到时间块 / 收件箱（viewDef 返回 null），
   // 桌面端查不到时间线。switchTo 里有更早的重定向兜底（见下）。
@@ -148,7 +159,9 @@ function pluginOrderState() {
 function orderedPluginViews() {
   const order = pluginOrderState();
   const rank = new Map(order.map((id, index) => [id, index]));
-  return [...pluginViews].sort((a, b) => {
+  // v0.305.0：这里是侧栏、翻页序、置顶表、插件顺序落库的**唯一**取数口 ——
+  // 「我是 CPPU 学生」的过滤放在这一层，四处自动同口径，不用各改一遍。
+  return filterCppuPluginViews([...pluginViews], getUiPreferences()).sort((a, b) => {
     const ar = rank.has(a.pluginId) ? rank.get(a.pluginId) : Number.MAX_SAFE_INTEGER;
     const br = rank.has(b.pluginId) ? rank.get(b.pluginId) : Number.MAX_SAFE_INTEGER;
     if (ar !== br) return ar - br;
@@ -220,6 +233,8 @@ function allViewIds() {
 export function renderShell(root) {
   ensureActiveView();
   const desktopWindow = isDesktopRuntime();
+  const android = isAndroidRuntime();
+  document.documentElement.classList.toggle("android", android);
   const dragRegion = desktopWindow ? "" : null;
   const settings = S.getState().settings;
   settings.quickDock ??= { left: null, top: 92, collapsed: false, alwaysOnTop: false, moved: false };
@@ -297,6 +312,9 @@ export function renderShell(root) {
   let quickDock = null;
   let pinActionBtn = null;
   let navTransitionSeq = 0;
+  let mountedPluginView = null;
+  // 插件在外壳之后异步注册。暂存启动目标，用户主动导航后不再抢回页面。
+  let startupPlugin = activeView.startsWith("plug:") && !viewDef(activeView) ? activeView : null;
   /* v0.274.0：每个视图各记各的滚动位置（需求「apk 滑动位置保存，不要返回就回到顶上」）。
      外层是共享的 `.view`，插件页还有内层 `.plugview` 自己滚 —— 两份都要记，机制见
      src/viewScroll.js。切走前 remember、渲染完 restore，第一次进入照旧从顶部开始。 */
@@ -487,8 +505,9 @@ export function renderShell(root) {
   // Android 所有视图共用底栏真实占位，设置页也直接读取此变量。
   const updateDockClearance = () => {
     if (!rail.isConnected) return;
-    const value = isAndroidRuntime() && mobileQuery.matches
-      ? `${Math.max(0, window.innerHeight - rail.getBoundingClientRect().top) + 12}px` : "";
+    const gap = window.innerHeight <= 480 ? 6 : 10;
+    const value = android
+      ? `${Math.max(0, window.innerHeight - rail.getBoundingClientRect().top) + gap}px` : "";
     const style = document.documentElement.style;
     if (style.getPropertyValue("--android-dock-clearance") !== value) {
       if (value) style.setProperty("--android-dock-clearance", value);
@@ -673,7 +692,11 @@ export function renderShell(root) {
   // 靠 `.app.chrome-shown .chrome-toggle …` 后代选择器驱动，挂在 root
   // 上时是 .app 的兄弟节点，选择器永不命中（实测 ⋮ 永远不变 ✕）。
   // fixed 定位不受影响：.app 无 transform/filter，不构成 fixed 的包含块。
-  appFrame.append(chromeToggle, mobileBack);
+  if (android) {
+    // 让返回键随底栏排版，长列表滚到任何位置都不会被悬浮键挡住。
+    mobileBack.replaceChildren(el("span", { class: "ic" }, faIcon("chevron-left")), el("span", { class: "rail-dock-label" }, "返回"));
+    rail.prepend(mobileBack);
+  } else appFrame.append(chromeToggle, mobileBack);
 
   function refreshPluginPresentation() {
     renderNav();
@@ -952,6 +975,23 @@ export function renderShell(root) {
   }, true);
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeContextMenu(); });
 
+  /* 「我是 CPPU 学生」一开一关，侧栏与当前页面要立刻跟上（v0.305.0）。
+     挂在 tide:ui-preferences-changed 上而不是写进设置卡的回调里：偏好还有导入配置、
+     恢复默认这两条写入路径，只有监听事件才能全都接住（与 privacyMask 的接法一致）。 */
+  if (!cppuPrefsListenerBound) {
+    cppuPrefsListenerBound = true;
+    let cppuStudentLast = cppuStudentEnabled(getUiPreferences());
+    window.addEventListener("tide:ui-preferences-changed", () => {
+      const on = cppuStudentEnabled(getUiPreferences());
+      if (on === cppuStudentLast) return;
+      cppuStudentLast = on;
+      // 正停在警大某一页、却把开关关掉：先切回插件中心。不切的话页面还留在那儿，
+      // 而侧栏入口已经没了、viewDef 也返回 null —— 等于关进一个回不去的房间。
+      if (!on && activeView?.startsWith("plug:") && !viewDef(activeView)) switchTo("market");
+      renderNav();
+    });
+  }
+
   function renderNav() {
     nav.replaceChildren();
     // v0.152.0：光块刚被上面这行摘掉了，先挂回来再重建按钮（DOM 顺序无所谓，层级由 z-index 定）。
@@ -960,10 +1000,13 @@ export function renderShell(root) {
     // 页面本身仍可被启动页、历史栈和返回键访问，不从 coreViewIds() 的平台清单里移除。
     for (const id of railCoreViewIds()) nav.append(navBtn(id));
     if (isAndroidRuntime()) {
+      // v0.305.0：「成绩」就是 cppu-credit，属警大系 —— 「我是 CPPU 学生」关着时这颗
+      // 直达键也不出。留着的话一点只弹「请先在插件中心启用成绩插件」，而插件中心里
+      // 根本没有可启用的那一页，比不出现更让人困惑。
       for (const [id, label, icon] of [
         ["plug:cppu-credit", "成绩", "chart-line"],
         ["plug:shiguang-schedule", "课表", "calendar-days"],
-      ]) {
+      ].filter(([id]) => !isCppuViewId(id) || cppuStudentEnabled(getUiPreferences()))) {
         const btn = el("button", {
           class: activeView === id ? "on" : "",
           type: "button",
@@ -977,7 +1020,8 @@ export function renderShell(root) {
         nav.append(btn);
       }
     }
-    if (!pluginViews.length) { syncNavGlow(); return; }
+    // 用过滤后的口径判空：警大插件全被隐藏时不该留下一条孤零零的分隔线。
+    if (!orderedPluginViews().length) { syncNavGlow(); return; }
     /* 桌面端侧栏仍保留插件直达列表；移动端底栏只留核心入口（.plug-list 被隐藏）。
        v0.181.0：原来那行「插 件 视 图 ／ 上下拖动排序」整行删掉，改成一条细横线
        （用户需求原文：「请去掉图中的文字（在侧边栏那里），变成一个横线」）。
@@ -1510,7 +1554,7 @@ export function renderShell(root) {
     id: "privacy-off",
     label: "关闭隐私展示模式",
     title: "关闭隐私展示模式：还原人脸、数字与校名",
-    mobileLabel: "展示模式",
+    mobileLabel: "隐私",
     className: "privacy-off-btn",
     icon: () => faIcon("shield-halved"),
     onMount: (btn) => {
@@ -1647,7 +1691,7 @@ export function renderShell(root) {
     appFrame.classList.add("settings-open");
     if (chromeShown && mobileQuery.matches && !isAndroidRuntime()) setChromeShown(false);
     document.querySelector(".settings-modal")?._close?.();
-    const androidSettings = isAndroidRuntime() && mobileQuery.matches;
+    const androidSettings = android;
     // 启动动画会让 app 保留层叠上下文；设置期间把同一条底栏放到独立层，避免被 body 遮罩挡住。
     const dockLayer = androidSettings ? el("div", { class: "app android-runtime android-settings-dock" }, rail) : null;
     const mask = el("div", { class: `drawer-mask settings-modal-mask${androidSettings ? " android-settings-mask" : ""}`, onclick: close });
@@ -1660,7 +1704,7 @@ export function renderShell(root) {
         el("button", { class: "btn ghost sm", type: "button", onclick: close }, "关闭"),
       ),
       el("div", { class: "settings-modal-body" }),
-      createSettingsLayoutControls(),
+      androidSettings ? null : createSettingsLayoutControls(),
     );
     function onKey(event) { if (event.key === "Escape") close(); }
     // 幂等：点遮罩关掉后，重开设置那句 `._close?.()` 还会再敲一次同一个面板。
@@ -1690,7 +1734,7 @@ export function renderShell(root) {
     if (dockLayer) document.body.append(dockLayer);
     updateDockClearance();
     const pageBack = el("button", { class: "btn ghost sm settings-page-back", type: "button", hidden: true,
-      onclick: () => panel._back?.(), "aria-label": "返回设置列表" }, "‹ 返回设置");
+      onclick: () => panel._back?.(), "aria-label": "返回设置列表" }, androidSettings ? faIcon("chevron-left") : "‹ 返回设置");
     panel.querySelector(".settings-modal-head").prepend(pageBack);
     renderSettings(panel.querySelector(".settings-modal-body"), { section, target,
       onNavigator: (nav) => { panel._back = () => nav.node._back(); },
@@ -1936,6 +1980,7 @@ export function renderShell(root) {
     const show = canGoBack();
     backBtn.classList.toggle("show", show);
     mobileBack.classList.toggle("show", show);
+    if (android) syncNavGlow();
   }
 
   // v0.52.0：沉浸式外壳开关。只切 .app 上的 .chrome-shown 类，CSS 在 ≤900px 媒体块里
@@ -2017,7 +2062,16 @@ export function renderShell(root) {
 
   // opts.history=false：程序性重渲染（刷新当前视图、注册表变化后回正、首屏）不该压历史栈，
   // 否则 Android 返回键要多按好几下才退得出去（见 backNav.js）。
+  async function openStudentView(id) {
+    const seq = navTransitionSeq;
+    const accepted = await appConfirm("开启警大专用功能？", "开启「我是 CPPU 学生」后，可以查看警大通知、成绩和其他校园服务。可在设置的「警大专用」中关闭。", { confirmText: "开启并进入" });
+    if (!accepted || seq !== navTransitionSeq) return;
+    setUiPreferences({ cppuStudent: true });
+    switchTo(id);
+  }
+
   function switchTo(id, dirHint, opts = {}) {
+    if (opts.history !== false) startupPlugin = null;
     if (id === "settings") {
       openSettingsModal();
       return;
@@ -2027,7 +2081,12 @@ export function renderShell(root) {
     // 快速捕获排程后的「查看」、插件联动等历史入口）一律落到时间线 ——
     // 它是移动端唯一的按日期视图；桌面端不受影响。
     if (!desktopWindow && (id === "timeblock" || id === "inbox")) id = "timeline";
-    if (id.startsWith("plug:") && !viewDef(id)) id = "market";
+    if (id.startsWith("plug:") && !viewDef(id)) {
+      // 插件中心展示全部已注册入口。只在用户主动进入时询问，恢复历史不能改身份偏好。
+      if (opts.history !== false && isCppuViewId(id) && !cppuStudentEnabled(getUiPreferences())
+        && pluginViews.some(view => "plug:" + view.id === id)) return openStudentView(id);
+      id = "market";
+    }
     const targetId = id;
     const prevId = activeView;
     const ids = allViewIds();
@@ -2037,7 +2096,8 @@ export function renderShell(root) {
     const commit = () => {
       if (seq !== navTransitionSeq) return;
       activeView = targetId;
-      S.getState().settings.lastView = targetId;
+      mountedPluginView = null;
+      S.getState().settings.lastView = startupPlugin || targetId;
       S.persistSoon();
       document.querySelector(".drawer")?._close?.();
       /* 切走插件页时先撤掉它还挂着的刷新等待蒙版（v0.233.0）。插件自己的 cleanup 里
@@ -2074,6 +2134,7 @@ export function renderShell(root) {
           "data-plugin-id": def.pluginView.pluginId || def.pluginView.id,
         });
         view.append(box);
+        mountedPluginView = def.pluginView;
         try {
           const cleanup = def.pluginView.render(box, { refresh: () => switchTo(targetId, undefined, { history: false }) });
           const stopPluginMotion = observePluginMotion(box);
@@ -2544,11 +2605,18 @@ export function renderShell(root) {
   window.addEventListener("resize", () => { if (quickDock?.isConnected && !quickDockState.collapsed) placeQuickDock(); }, { passive: true });
   renderNav();
   onNavChanged(() => {
-    const missingActivePlugin = activeView.startsWith("plug:") && !viewDef(activeView);
+    if (startupPlugin && viewDef(startupPlugin)) {
+      const target = startupPlugin;
+      startupPlugin = null;
+      switchTo(target, undefined, { history: false });
+      return;
+    }
     renderNav();
-    if (missingActivePlugin) switchTo("market", undefined, { history: false });
+    const current = activeView.startsWith("plug:") ? viewDef(activeView) : null;
+    if (mountedPluginView && !current) switchTo("market", undefined, { history: false });
     else if (activeView === "market") refreshMarketState?.();
-    else if (activeView.startsWith("plug:")) switchTo(activeView, undefined, { history: false });
+    // 其他插件注册时不拆掉当前视图，避免反复触发登录和清空滚动位置。
+    else if (current && current.pluginView !== mountedPluginView) switchTo(activeView, undefined, { history: false });
   });
   // 捕获/插件可请求跳转视图
   window.addEventListener("tide:navigate", (e) => switchTo(e.detail));

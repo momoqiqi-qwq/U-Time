@@ -21,6 +21,8 @@ mod vault;
 mod ai_models;
 mod plugin_cache;
 mod html_gallery;
+// v0.310.0：命令行只读查询。必须在 run() 之前拦截，否则会建窗口、抢单实例锁。
+pub mod cli;
 use vault::{load_ai_secret, validate_ai_base_url, ai_chat_endpoint};
 #[cfg(test)]
 use vault::{aead_encrypt, aead_decrypt};
@@ -2357,6 +2359,46 @@ fn tray_enabled(app: &tauri::AppHandle) -> bool {
     read_desktop_setting(app, "/settings/trayEnabled", true)
 }
 
+/// 「是否已设置开机自启」。
+///
+/// 读的是**操作系统里的真实状态**（Windows 的 Run 键 / macOS 的 LaunchAgent / Linux 的
+/// ~/.config/autostart），不是应用自己的设置 —— 用户在系统设置里手工删掉条目、或用别的
+/// 工具清理过启动项之后，托盘菜单要能如实显示 ✗，而不是拿着一个陈旧的布尔值骗人。
+#[cfg(desktop)]
+fn autostart_enabled(app: &tauri::AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+/// 托盘菜单里「开机自启动」那一项的文字。
+///
+/// 用文字里的 ✓ / ✗ 而不是系统的勾选框（CheckMenuItem）：两种状态都要一眼看清，
+/// 「没打勾」和「明确标了叉」在托盘这种扫一眼的场景里不是一回事。
+#[cfg(desktop)]
+fn autostart_menu_text(enabled: bool) -> &'static str {
+    if enabled {
+        "开机自启动  ✓"
+    } else {
+        "开机自启动  ✗"
+    }
+}
+
+/// 切换开机自启，返回**切换后**的真实状态。
+///
+/// 写系统条目失败时沿用切换前的值 —— 菜单显示必须和系统里的事实一致，
+/// 不能让用户以为打开成功了。
+#[cfg(desktop)]
+fn toggle_autostart(app: &tauri::AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    let mgr = app.autolaunch();
+    let before = mgr.is_enabled().unwrap_or(false);
+    let written = if before { mgr.disable() } else { mgr.enable() };
+    if written.is_err() {
+        return before;
+    }
+    mgr.is_enabled().unwrap_or(!before)
+}
+
 /// 从 data.json 里现读一个布尔设置，缺失 / 解析失败 / 类型不符一律返回 `default`。
 #[cfg(desktop)]
 fn read_desktop_setting(app: &tauri::AppHandle, pointer: &str, default: bool) -> bool {
@@ -2454,7 +2496,7 @@ fn wait_quit_ack(gate: &Arc<QuitGate>, timeout_ms: u64) -> bool {
 /// （见 src/store.js persistSoon），这里延迟 800ms 再真正退出。
 #[cfg(desktop)]
 fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    use tauri::menu::{Menu, MenuItem};
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     // 启动看门狗的「窗口已经建出来」信号（见 start_startup_watchdog 上方那段注释）。
@@ -2468,17 +2510,68 @@ fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    // 第一行是版本号，禁用态纯展示：在托盘上就能确认自己跑的是哪一版，
+    // 不必开窗口 → 设置 → 关于（用户拿着新版截图对旧界面的那类困惑，从源头消掉）。
+    let version_item = MenuItem::with_id(
+        app,
+        "version",
+        format!("U-Time v{}", app.package_info().version),
+        false,
+        None::<&str>,
+    )?;
     let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    // 自启项的文字带 ✓ / ✗，点一下就地切换；初值读系统里的真实条目
+    let autostart_item = MenuItem::with_id(
+        app,
+        "autostart",
+        autostart_menu_text(autostart_enabled(app.handle())),
+        true,
+        None::<&str>,
+    )?;
+    let restart_item = MenuItem::with_id(app, "restart", "重启 U-Time", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 U-Time", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+    let sep_top = PredefinedMenuItem::separator(app)?;
+    let sep_bottom = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &version_item,
+            &sep_top,
+            &show_item,
+            &autostart_item,
+            &restart_item,
+            &sep_bottom,
+            &quit_item,
+        ],
+    )?;
+    // 事件闭包里要回写自启项的文字，句柄先 clone 出来（MenuItem 本身是 owned handle）
+    let autostart_handle = autostart_item.clone();
 
     let mut builder = TrayIconBuilder::with_id("letime-tray")
         .tooltip("U-Time")
         .menu(&menu)
         // 左键留给「显示/隐藏窗口」，右键才弹菜单
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
+            "autostart" => {
+                let on = toggle_autostart(app);
+                let _ = autostart_handle.set_text(autostart_menu_text(on));
+            }
+            "restart" => {
+                // 走和「退出」同一条存盘握手：先广播 app-quit 让前端把 350ms 防抖里的改动写完，
+                // 再重启进程。少了这一步，重启会比退出更容易丢数据 —— 那不合理。
+                let _ = app.emit("app-quit", ());
+                let gate = quit_gate().clone();
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    wait_quit_ack(&gate, 2000);
+                    // restart 要在主线程跑（内部要走 ExitRequested 清理），
+                    // 从事件回调的子线程直接调会把事件循环正在用的状态拆掉。
+                    let inner = handle.clone();
+                    let _ = handle.run_on_main_thread(move || inner.restart());
+                });
+            }
             "quit" => {
                 let _ = app.emit("app-quit", ());
                 let gate = quit_gate().clone();
@@ -2604,6 +2697,12 @@ pub fn run() {
         // 桌面系统通知：任务到点时即使主窗口被托盘隐藏，也要进入 Windows 通知中心。
         // 前端不直接依赖插件 JS 包，而是统一走 notification 命令（见 notification.rs）。
         builder = builder.plugin(tauri_plugin_notification::init());
+        // 开机自启：托盘右键菜单的开关写的就是它（Windows → HKCU Run 键）。
+        // macOS 用 LaunchAgent，Linux 用 ~/.config/autostart，三端同一套菜单代码。
+        builder = builder.plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ));
         // 「点关闭按钮隐藏到托盘」：只拦主窗口，教务导入窗等子窗口照常直接关。
         // 行为设置存前端 data.json 的 settings.closeToTray（默认 true），关闭时现读，改完立即生效。
         // ⚠️ 托盘图标本身被关掉（settings.trayEnabled=false）时必须直接退出，

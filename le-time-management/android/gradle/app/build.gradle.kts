@@ -58,6 +58,9 @@ android {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
+            // 资源收缩：R8 已按 keep 规则算出存活类，这里按引用关系再砍未用资源。
+            // 主题改成 AppCompat 后，Material 那一整套 attr/style 不再被打进 resources.arsc。
+            isShrinkResources = true
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }
                     .plus(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -81,7 +84,10 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("com.google.android.material:material:1.12.0")
+    // v0.307.0 起不再依赖 com.google.android.material:material：
+    // 全部 Kotlin 代码只用 androidx.core / appcompat / activity，主题 parent 也换成
+    // Theme.AppCompat.DayNight.NoActionBar。Material 库会带进几千个 res 与整套 attr，
+    // 是 resources.arsc 与 res/ 里最大的一块死重量（本包 -1 MB 量级）。
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")

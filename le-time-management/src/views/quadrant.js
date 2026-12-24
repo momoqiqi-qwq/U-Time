@@ -10,6 +10,7 @@ import { getTaskPreferences } from "../taskPreferences.js";
 import { createKeyedNodes } from "../keyedNodes.js";
 import { withSearchGlyph } from "../searchField.js";
 import { emptyArt } from "../emptyArt.js";
+import { attachSelectionGlow } from "../selectionGlow.js";
 
 // v0.249.0 空象限的线稿说明：跟各象限 tip 同一口径（I 别再犹豫 / II 复利 / III 批量 / IV 休息）。
 const EMPTY_COPY = {
@@ -495,7 +496,7 @@ function quadrantCell(def, matches) {
     el("i", { "aria-hidden": "true" }, "×"),
   );
   const cell = el("div", { class: `q ${def.cls}`, "data-quad": def.q },
-    el("span", { class: "rn" }, def.rn),
+    el("span", { class: "rn", "aria-hidden": "true" }, def.rn),
     el("div", { class: "qh" }, el("span", { class: "sq" }), el("b", {}, def.title),
       el("span", { class: "cnt" })),
     el("div", { class: "tip" }, def.tip),
@@ -591,6 +592,8 @@ export function renderQuadrant(container) {
   const searchBox = withSearchGlyph(search);
   const grid = el("div", { class: "quad-grid" }, cells);
 
+  const chips = el("div", { class: "task-filters", role: "group", "aria-label": "任务状态" });
+  const filterButtons = new Map();
   let chipSignature = "";
   const refreshChips = () => {
     const all = S.getState().tasks;
@@ -598,15 +601,24 @@ export function renderQuadrant(container) {
     const signature = `${filter}:${all.length}:${open.length}`;
     if (signature === chipSignature) return;
     chipSignature = signature;
-    chips.innerHTML = "";
     for (const [id, label, count] of [["all", "全部", all.length], ["open", "待办", open.length], ["done", "已完成", all.length - open.length]]) {
-      chips.append(el("button", { class: "chip", "aria-pressed": String(filter === id), onclick: () => { filter = id; cells.forEach(c => c._refresh()); refreshChips(); } }, `${label} ${count} 项`));
+      if (!filterButtons.has(id)) {
+        const button = el("button", { class: "chip", onclick: () => {
+          filter = id;
+          cells.forEach(c => c._refresh());
+          refreshChips();
+        } });
+        filterButtons.set(id, button);
+        chips.append(button);
+      }
+      const button = filterButtons.get(id);
+      button.setAttribute("aria-pressed", String(filter === id));
+      button.textContent = label + " " + count + " 项";
     }
     const done = all.length - open.length;
     clearDoneBtn.disabled = done === 0;
     clearDoneBtn.textContent = done ? `清理已完成 ${done} 项` : "清理已完成";
   };
-  const chips = el("div", {});
 
   // 一键清理已完成：与单条删除同一套「删了给撤销」语义，整批一次撤销（连同各自的排程）。
   const clearDoneBtn = el("button", {
@@ -634,9 +646,11 @@ export function renderQuadrant(container) {
   container.append(wrap);
 
   refreshChips();
+  const glow = attachSelectionGlow(chips, { selector: '.chip[aria-pressed="true"]' });
   const un = S.subscribe(() => {
     cells.forEach((c) => c._refresh && c._refresh());
     refreshChips();
+    glow.sync(false);
   });
-  container._unsub = un;
+  container._unsub = () => { un(); glow.dispose(); };
 }

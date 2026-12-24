@@ -2,7 +2,7 @@
   "name": "le-time-management",
   "private": true,
   "author": "lyl (momoni / lele)",
-  "version": "0.303.0",
+  "version": "0.316.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,8 @@
     "check:feeds": "node scripts/check-feed-urls.mjs",
     "check:update-release": "node scripts/check-update-release.mjs",
     "check:update-release:full": "node scripts/check-update-release.mjs --download",
-    "version:check": "node ../tools/sync-version.js --check"
+    "version:check": "node ../tools/sync-version.js --check",
+    "size:audit": "node scripts/audit-size.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",

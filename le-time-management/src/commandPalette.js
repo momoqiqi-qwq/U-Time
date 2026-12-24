@@ -10,6 +10,8 @@ import { closeLayer } from "./motion.js";
 import { SETTINGS_SEARCH_ENTRIES, SETTINGS_SECTION_LABELS } from "./settingsSearchIndex.js";
 import { scoreSearchEntry } from "./searchMatch.js";
 import { captureUiShot, uiShotSupported } from "./uiShot.js";
+import { getUiPreferences } from "./uiPreferences.js";
+import { isCppuViewVisible } from "./cppuStudentMode.js";
 
 let modal = null;
 let input = null;
@@ -116,7 +118,9 @@ function entries() {
   const regs = getRegistry();
   // 生效的 Alt 字母（与侧栏徽标同一套分配规则），有就亮在副标题里
   const shortcutMap = computePluginShortcutMap(pluginShortcutEntries(), getPluginShortcutCustoms());
-  const plugins = regs.map((rec) => {
+  // v0.305.0：「我是 CPPU 学生」关着时警大系插件不进搜索结果 —— 留着的话点进去是
+  // 一片空白（视图根本没注册到侧栏），副标题还会说「插件已开启」，自相矛盾。
+  const plugins = regs.filter((rec) => isCppuViewVisible(rec.id, getUiPreferences())).map((rec) => {
     const man = rec.manifest || {};
     const pv = pluginViews.find((v) => v.pluginId === rec.id);
     const enabled = S.pluginState(rec.id).enabled !== false;

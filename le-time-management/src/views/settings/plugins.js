@@ -2,6 +2,7 @@ import { api } from "../../api.js";
 import * as S from "../../store.js";
 import { el, toast } from "../../ui.js";
 import { getRegistry, setEnabled, rescan, removeExternalPlugin, pluginViews } from "../../pluginHost.js";
+import { isCppuPluginId, cppuStudentEnabled } from "../../cppuStudentMode.js";
 import { PROJECT_LINKS } from "../../projectLinks.js";
 import { pluginAccent, pluginDisplayIcon, pluginDisplayName } from "../../pluginAppearance.js";
 import { reducedMotion } from "../../motion.js";
@@ -354,7 +355,12 @@ export function createPluginSettingsCard({ rerender = () => {} } = {}) {
         el("div", { class: "pd" }, man.description || "（无描述）"),
         el("div", { class: "pm" },
           `作者 ${man.author || "未知"}`,
-          pluginViews.some((v) => v.pluginId === rec.id) ? " · 提供了视图" : ""),
+          pluginViews.some((v) => v.pluginId === rec.id) ? " · 提供了视图" : "",
+          // v0.305.0：插件本身是开着的、侧栏却看不见 —— 必须在这儿说明白，否则用户
+          // 会以为是插件坏了（「我是 CPPU 学生」这个总闸在设置里）。
+          isCppuPluginId(rec.id) && !cppuStudentEnabled(getUiPreferences())
+            ? " · 已隐藏（设置 → 警大专用 → 我是 CPPU 学生）"
+            : ""),
         rec.error ? el("div", { class: "perr" }, `加载失败：${rec.error}`) : null,
       ),
       actions,

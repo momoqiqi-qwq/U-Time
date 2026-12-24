@@ -224,6 +224,13 @@ assert.match(mainActivity, /WindowInsetsCompat\.Builder\(insets\)/,
 for (const v of ["--sal", "--sar"]) {
   assert.ok(mainActivity.includes(`setProperty('${v}'`), `必须注入 ${v}（横屏刘海安全区）`);
 }
+assert.match(mainActivity, /WindowInsetsCompat\.Type\.displayCutout\(\)/, "横屏也必须消费刘海和挖孔");
+assert.match(mainActivity, /window\.devicePixelRatio/, "原生设备像素必须换算为 CSS px");
+for (const [key, native] of [["sat", "top"], ["sab", "bottom"], ["sal", "left"], ["sar", "right"]]) {
+  assert.ok(mainActivity.includes(`setProperty('--${key}',($${native}/d)`), `${key} 不能直接使用原生像素`);
+}
+assert.doesNotMatch(ktNoComment, /webView\.webViewClient\s*=/, "不得接管 Wry 的资源加载回调");
+assert.match(read("../src-tauri/src/system_bar.rs"), /PageLoadEvent::Finished[\s\S]*?"onPageFinished"/, "文档完成事件须实际重放系统栏尺寸");
 assert.match(mainActivity, /onPageFinished/,
   "页面加载完必须补注入一次：新文档会重置 documentElement 的内联样式变量");
 

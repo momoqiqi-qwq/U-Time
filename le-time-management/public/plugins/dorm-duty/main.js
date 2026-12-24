@@ -800,6 +800,22 @@
       .dd-btn.pri{background:var(--deep,#0F4C5C);border-color:var(--deep,#0F4C5C);color:var(--on-deep,#fff)}
       .dd-btn.pri .dd-ico{color:var(--on-deep,#fff)}
       .dd-btn.danger{color:var(--coral,#D64545);border-color:color-mix(in srgb,var(--coral,#D64545) 38%,var(--line,#DCD6CB))}
+      /* 语义色调（v0.312.0）：新建 / 导出 / 导入 / 查看 / 换人 / 撤销 原先一律是中性描边，
+         深色主题下看着就是一排一模一样的小方块，只能靠文案分辨。这里按语义各上一族主题色：
+         淡底 + 同色描边 + 同色文字，比 .pri 的 --deep 实心轻一档，层级不乱。
+         色相一律取主题语义变量（--sea/--mint/--sun/--grape/--coral），浅色、深色、
+         每套主题都自动跟随，不写死色号；文字朝 --ink 混 72% 是因为纯 --sun 黄压白底
+         只有 2:1 读不清；混 72% 后浅色更暗、深色更亮，两侧都过 4.5:1，且保住色相。
+          底色 15% / 描边 46%：深色面板上 10% 只剩一点色偏，--mint 与 --sea 会被看成同一个灰按钮。 */
+      .dd-btn[class*=" tone-"]{--dd-tone:var(--deep,#0F4C5C);border-color:color-mix(in srgb,var(--dd-tone) 46%,var(--line,#DCD6CB));background:color-mix(in srgb,var(--dd-tone) 15%,var(--panel,#fff));color:color-mix(in srgb,var(--dd-tone) 72%,var(--ink,#22303A))}
+      .dd-btn[class*=" tone-"] .dd-ico{color:currentColor}
+      .dd-btn[class*=" tone-"]:hover{border-color:color-mix(in srgb,var(--dd-tone) 66%,var(--line,#DCD6CB));background:color-mix(in srgb,var(--dd-tone) 24%,var(--panel,#fff))}
+      .dd-btn[class*=" tone-"]:focus-visible{outline:2px solid var(--dd-tone,var(--deep,#0F4C5C));outline-offset:2px}
+      .dd-btn.tone-sea{--dd-tone:var(--sea,#277DA1)}
+      .dd-btn.tone-mint{--dd-tone:var(--mint,#2EC4B6)}
+      .dd-btn.tone-sun{--dd-tone:var(--sun,#E3A008)}
+      .dd-btn.tone-grape{--dd-tone:var(--grape,#7367C9)}
+      .dd-btn.tone-coral{--dd-tone:var(--coral,#FF6B6B)}
       .dd-btn:disabled{opacity:.45;cursor:not-allowed}
       .dd-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
       .dd-list{background:var(--panel,#fff);border:1px solid var(--line,#E4DFD6);border-radius:18px;overflow:hidden}
@@ -1190,8 +1206,8 @@
     return `<div class="dd-field"><span>本轮换人</span>
       <div class="dd-inline">
         <div class="dd-chips" data-swap-box role="group" aria-label="勾选本轮当班的人（可多选）">${options}</div>
-        <button class="dd-btn" data-swap-apply type="button">换成所选</button>
-        ${hits.length ? '<button class="dd-btn" data-swap-clear type="button">撤销换人</button>' : ""}
+        <button class="dd-btn tone-grape" data-swap-apply type="button">换成所选</button>
+        ${hits.length ? '<button class="dd-btn tone-coral" data-swap-clear type="button">撤销换人</button>' : ""}
       </div>
     </div>`;
   }
@@ -2296,9 +2312,9 @@
       <div class="dd-groups">
         <div class="dd-glist" role="tablist" aria-label="轮换列表">${groupChipsHtml()}</div>
         <div class="dd-actions">
-          <button class="dd-btn" data-group-new type="button">${faIcon("circle-plus")}新建轮换</button>
-          <button class="dd-btn" data-duty-export type="button">${faIcon("download")}导出备份</button>
-          <button class="dd-btn" data-duty-import type="button">${faIcon("upload")}导入备份</button>
+          <button class="dd-btn tone-mint" data-group-new type="button">${faIcon("circle-plus")}新建轮换</button>
+          <button class="dd-btn tone-sun" data-duty-export type="button">${faIcon("download")}导出备份</button>
+          <button class="dd-btn tone-sea" data-duty-import type="button">${faIcon("upload")}导入备份</button>
           <input type="file" data-duty-file accept=".json,application/json" hidden>
         </div>
       </div>

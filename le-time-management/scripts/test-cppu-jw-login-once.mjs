@@ -55,6 +55,8 @@ function loadPlugin(code) {
   });
   vm.runInContext(code.replace('  tide.ui.registerView({',
     '  globalThis.api = { state, jwState, jwEnsureKeys };\n  tide.ui.registerView({'), context);
+  // 学期缓存属于当前账号。首次切换身份会清空未绑定的学期，打断下面的变异测试。
+  context.api.state.username = store.username;
   return { api: context.api, calls };
 }
 

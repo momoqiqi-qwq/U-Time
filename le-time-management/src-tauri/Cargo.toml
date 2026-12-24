@@ -1,6 +1,6 @@
 [package]
 name = "letime"
-version = "0.303.0"
+version = "0.316.0"
 description = "Le时间管理 · 时间块与四象限"
 authors = ["lyl (momoni / lele)"]
 edition = "2021"
@@ -33,9 +33,18 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
+# 开机自启（v0.309.0）：托盘右键菜单的「开机自启动」开关。
+# Windows 写 HKCU\...\CurrentVersion\Run，macOS 写 LaunchAgent，Linux 写 ~/.config/autostart。
+# 锁到 2.5.1：2.7.0 起要求 tauri ^2.12，cargo 会顺手把 tauri 从 2.11.5 顶到 2.12.x，
+# 而 tauri CLI 的版本检查要求 crate 与 @tauri-apps/api 的 minor 对齐（现在是 2.11.1）
+# ⇒ 构建直接报 "Found version mismatched Tauri packages"。等前端 api 一起升到 2.12 再解锁。
+tauri-plugin-autostart = "=2.5.1"
 
 [target."cfg(target_os = \"windows\")".dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Win32_System_Console / Win32_System_Diagnostics_ToolHelp 是 v0.310.0 的命令行查询要用的：
+# AttachConsole(ATTACH_PARENT_PROCESS) 把 GUI 进程的 stdout 挂回调用方终端，
+# ToolHelp 快照数一数有没有已运行的实例。都是纯系统 DLL，不新增编译单元。
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp"] }
 # 界面演示图（capture_ui_shot）：走 WebView2 的 ICoreWebView2::CapturePreview 截当前画面。
 # 这两个 crate 本来就在依赖树里（tauri → wry → webview2-com），这里只是提升为直接依赖，
 # 不新增编译单元；windows 的 feature 按「内存流 IStream + HGLOBAL」最小集添加。

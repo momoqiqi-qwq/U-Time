@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.Keep
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -94,8 +95,9 @@ class MainActivity : TauriActivity() {
       // .view 的 padding-bottom、toast、抽屉底栏全部跟着暴涨 —— 页面被凭空撑长一大截，
       // 聚焦输入框时 Chrome 的 scrollIntoView 把 WebView 滚进这段空白 → 整屏只剩背景色。
       // 键盘避让的职责已移交给下面的 WebView ime listener（压缩网页视口）。
-      val bottom = bars.bottom
-      applyInsets(bars.top, bottom, bars.left, bars.right)
+      val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+      val safe = Insets.max(bars, cutout)
+      applyInsets(safe.top, safe.bottom, safe.left, safe.right)
       // 交还系统继续分发：WebView 自己也要拿到 insets，否则软键盘避让会失效。
       ViewCompat.onApplyWindowInsets(view, insets)
     }
@@ -122,6 +124,8 @@ class MainActivity : TauriActivity() {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     SystemBars.reapply(this)
+    appliedInsetSignature = null
+    ViewCompat.requestApplyInsets(window.decorView)
   }
 
   /**
@@ -163,6 +167,11 @@ class MainActivity : TauriActivity() {
     // scrollIntoView 到键盘上方的可见区。键盘收起时 ime.bottom 回 0，margin 复原。
     ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      // 同宽分屏与输入法都会改变视口高度，只有实际 IME 才应把底栏留在键盘后。
+      if (imeBottomPx != ime.bottom) {
+        imeBottomPx = ime.bottom
+        replayInsets()
+      }
       val lp = v.layoutParams
       if (lp is ViewGroup.MarginLayoutParams) {
         if (lp.bottomMargin != ime.bottom) {
@@ -183,18 +192,23 @@ class MainActivity : TauriActivity() {
       displayZoomControls = false
     }
 
-    // WebView 刚建好时页面还没加载，注入会丢失；用兜底值先铺一层底，
-    // 真实值会在 WindowInsets 回调里补上（那时页面早已 ready）。
-    // 另挂 WebViewClient：每次页面加载完补注入一次，覆盖导航 / 前端热重载把
-    // documentElement 内联样式重置掉的场景。
-    webView.webViewClient = object : android.webkit.WebViewClient() {
-      override fun onPageFinished(view: WebView, url: String?) {
-        super.onPageFinished(view, url)
-        appliedInsetSignature = null   // 新文档会丢掉内联变量，清签名强制重发
-        lastKnownInsets?.let { applyInsets(it.top, it.bottom, it.left, it.right) }
-      }
-    }
-    applyInsets(fallbackTopPx, fallbackBottomPx, 0, 0)
+    // Wry 在 onWebViewCreate 返回后才安装自己的 WebViewClient。
+    // 首帧尽早注入，文档加载完成后由 Tauri 的 PageLoadEvent.Finished 重放。
+    if (lastKnownInsets == null) applyInsets(fallbackTopPx, fallbackBottomPx, 0, 0)
+    else replayInsets()
+    ViewCompat.requestApplyInsets(webView)
+  }
+
+  @Keep
+  fun onPageFinished() {
+    runOnUiThread { replayInsets() }
+  }
+
+  private var imeBottomPx = 0
+
+  private fun replayInsets() {
+    appliedInsetSignature = null
+    lastKnownInsets?.let { applyInsets(it.top, it.bottom, it.left, it.right) }
   }
 
   /** 最近一次已知的真实 inset，供 onPageFinished 补注入用。 */
@@ -205,23 +219,25 @@ class MainActivity : TauriActivity() {
   /** 把 inset 写成 CSS 变量。重复值不重发，避免每次 insets 回调都跨进程 eval。 */
   private fun applyInsets(top: Int, bottom: Int, left: Int, right: Int) {
     lastKnownInsets = InsetBox(top, bottom, left, right)
-    val signature = "$top|$bottom|$left|$right"
+    val view = webView ?: return
+    val signature = "$top|$bottom|$left|$right|$imeBottomPx"
     if (signature == appliedInsetSignature) return
     appliedInsetSignature = signature
 
+    // WindowInsets 和 bottomMargin 是设备像素。网页使用 CSS px，界面 zoom 由布局单独补偿。
     val js = buildString {
-      append("(function(){var s=document.documentElement.style;")
-      append("s.setProperty('--sat','${top}px');")
-      append("s.setProperty('--sab','${bottom}px');")
-      append("s.setProperty('--sal','${left}px');")
-      append("s.setProperty('--sar','${right}px');")
+      append("(function(){var root=document.documentElement,s=root.style,d=window.devicePixelRatio||1;")
+      append("s.setProperty('--sat',($top/d)+'px');")
+      append("s.setProperty('--sab',($bottom/d)+'px');")
+      append("s.setProperty('--sal',($left/d)+'px');")
+      append("s.setProperty('--sar',($right/d)+'px');")
+      append("root.dataset.imeInset=String($imeBottomPx/d);")
+      append("window.dispatchEvent(new Event('tide:ime-inset'));")
       append("})();")
     }
 
-    // 跨进程 IPC，必须在主线程，且 WebView 未就绪时要吞掉异常 ——
-    // 这里出问题不能连带把 Activity 拖崩。
-    val view = webView ?: return
     view.post {
+      if (view !== webView || appliedInsetSignature != signature) return@post
       try {
         view.evaluateJavascript(js, null)
       } catch (e: Throwable) {

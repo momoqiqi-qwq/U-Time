@@ -19,7 +19,8 @@ import { initLanPushGate } from "./lanPushGate.js";
 import { initUpdateChecker } from "./updateChecker.js";
 import { showStartupDisclaimer } from "./disclaimer.js";
 import { isMobilePreview } from "./mobilePreview.js";
-import { initAndroidNotifications } from "./androidNotify.js";
+import { initAndroidNotifications, isAndroidRuntime } from "./androidNotify.js";
+import { initKeyboardInset } from "./keyboardInset.js";
 import { renderStartupRecovery } from "./views/startupRecovery.js";
 import { mountStorageStatus } from "./views/storageStatus.js";
 import { finishRefreshMask, mountRefreshMask, revealRefreshMask } from "./loadingMask.js";
@@ -60,6 +61,10 @@ async function boot() {
   // 缩放值本身已由 initUiPreferences → applyUiPreferences → applyUiScale 套用，
   // 这里只负责补挂监听（applyUiScale 幂等，重复调用无副作用）。
   initUiScale();
+  // 键盘内缩（v0.304.0）：APK 上输入法弹出时，底栏钉在屏幕原位，不跟着被压短的视口上移。
+  // 只挂 resize 监听、不碰 DOM，所以位置放在首屏渲染之前之后都一样；门控在 APK 上，
+  // 桌面拖动窗口改高度不会被误判成键盘（见 keyboardInset.js 头部）。
+  initKeyboardInset({ isAndroid: isAndroidRuntime() });
   // 必须在首屏渲染前完成尺寸设置；原生窗体目前不可见，调整尺寸不会再表现为启动时放大。
   // applyWindowSize 内部已吞掉平台/API 错误，失败时仍按配置初始尺寸继续启动。
   await applyWindowSize(getUiPreferences());
@@ -83,6 +88,8 @@ async function boot() {
   // 之前 await 会把通知、采集、提醒、快捷键的初始化一直吊在用户点掉弹窗之后
   // —— 用户把窗晾着，提醒就一直没有注册。
   showStartupDisclaimer().catch((e) => console.warn("免责声明弹窗失败:", e));
+  // 即使系统通知权限弹窗还在等待选择，内置插件也应可用。
+  initPluginHost().catch((e) => console.error("插件宿主初始化失败:", e));
   await initAndroidNotifications();
   initCapture();
   initTaskReminders();
@@ -126,13 +133,13 @@ async function boot() {
     api.appInfo()
       .then((x) => initLanPushGate(x?.version || ""), () => initLanPushGate(""));
   }
-  // 插件加载放在界面之后，不阻塞首屏
-  initPluginHost().catch((e) => console.error("插件宿主初始化失败:", e));
 }
 
 async function revealAppWindow() {
   const frame = document.querySelector("#app > .app");
-  if (api.isTauri) {
+  // Android 的原生窗口从创建就是可见的（tauri.conf.json 的 visible 只对桌面生效），
+  // 没有「隐藏窗口要等合帧再 show()」这件事 —— 那 32ms 是纯白等，外加一次跨进程 IPC。
+  if (api.isTauri && !isAndroidRuntime()) {
     try {
       // 给 WebView 一个短暂的合帧时间；不依赖隐藏窗口里的 requestAnimationFrame，
       // 某些系统会暂停隐藏页的 RAF。

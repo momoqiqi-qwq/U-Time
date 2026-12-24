@@ -95,6 +95,11 @@ export const DEFAULT_UI_PREFERENCES = Object.freeze({
   // + 校名模糊，见 src/privacyMask.js。
   // 默认关闭 —— 它是「给人看给别人看」的展示态，不该影响日常读数。
   privacyMask: false,
+  // 「我是 CPPU 学生」（v0.305.0）：警大专用插件的总开关，口径见 src/cppuStudentMode.js。
+  // 默认关闭 —— 警大门户通知那一串（通知 / 一卡通 / 教务 / 成绩 / 考勤风险 / 校历 /
+  // 获奖名单，一个插件七个视图）对非警大用户全是噪音，得本人去设置里认领。
+  // 只影响显示，不影响插件加载与已存数据：关掉再开，登录态与同步内容都还在。
+  cppuStudent: false,
 });
 
 export const NAVBAR_SIZE_OPTIONS = Object.freeze([
@@ -185,6 +190,8 @@ export function normalizeUiPreferences(raw = {}) {
   next.showPluginDescriptions = next.showPluginDescriptions === true;
   // 隐私展示模式：只有显式 true 才算开（缺省 / 老存档 = 关）。
   next.privacyMask = next.privacyMask === true;
+  // 「我是 CPPU 学生」同理：=== true，字符串 "true" / 1 都不算开。
+  next.cppuStudent = next.cppuStudent === true;
   if (!["auto", "top", "left", "right"].includes(next.settingsNavPosition)) next.settingsNavPosition = "auto";
   if (!WINDOW_SIZE_MODES_SET.has(next.startupWindowMode)) next.startupWindowMode = DEFAULT_UI_PREFERENCES.startupWindowMode;
   next.startupWindowWidth = Math.round(clamp(next.startupWindowWidth, CUSTOM_SIZE_LIMITS.minWidth, CUSTOM_SIZE_LIMITS.maxWidth));

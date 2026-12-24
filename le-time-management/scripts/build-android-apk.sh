@@ -5,10 +5,12 @@
 #  2) tauri CLI 会覆盖 CARGO_TARGET_*_LINKER/RUSTFLAGS 环境变量 → 不经过 tauri CLI，
 #     手动 cargo 构建 .so，再让 gradle 直接打包签名（assets 已嵌入 Rust 库）。
 #
-# 用法: scripts/build-android-apk.sh [aarch64|x86_64|armv7|i686|all]   (默认 all=aarch64+x86_64)
+# 用法: scripts/build-android-apk.sh [aarch64|x86_64|armv7|i686|all]   (默认 aarch64)
+#   · 默认只打 arm64 —— x86_64 只服务模拟器，装进通用包里白白多 18.7MB（v0.307.0 实测）。
+#     真要模拟器包时才显式传 all 或 x86_64。
 set -e
 
-TARGETS=${1:-all}
+TARGETS=${1:-aarch64}
 [ "$TARGETS" = "all" ] && TARGETS="aarch64 x86_64"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -75,9 +77,39 @@ node "../tools/sync-android-native.js"
 #    实测（2026-09-16）：`mv dist ../.workbuddy-ai/tmp/dist-old-$(date +%s)` 移走即可。
 #    ⚠️ 移走前先停 dev server —— `vite dev` 持有 dist 的**目录句柄**，不停会 `Permission denied`
 #    （同目录改名也失败，但普通目录改名 / dist 内部单文件改名都正常，别误判成 safe-delete 拦截）。
+#    dist 不存在（上层 build-and-archive.sh 已经移走 / 全新克隆）时跳过，不报错。
+if [ -d dist ]; then
+  mv dist "$ROOT/../.workbuddy-ai/tmp/dist-pre-android-$(date +%s)" 2>/dev/null \
+    || mv dist "$HOME/wb-dist-backup-$(date +%s)" 2>/dev/null || true
+elif [ -z "${ALLOW_EMPTY_DIST:-}" ]; then
+  echo "── dist 不存在，vite 将直接重建 ──"
+fi
 npx vite build
 
 # ② 逐目标交叉编译 .so
+#
+# 🔴 先把不属于本次 TARGETS 的 ABI 目录清掉。
+#    下面只 `cp -f` 当前目标、从不删别的 ABI，而 gradle 的 universal 变体打的是
+#    **jniLibs 里现存的全部 ABI**（见步骤 ③ 的注释）—— 于是只要历史上打过一次 `all`，
+#    之后每次默认 aarch64 构建都会把那份陈旧的 x86_64 .so 一起打进包：体积省不掉，
+#    模拟器/ChromeOS 上跑的还是上一次构建的旧代码。
+JNILIBS="src-tauri/gen/android/app/src/main/jniLibs"
+ALLOWED=""
+for t in $TARGETS; do
+  a=$t; [ "$t" = "aarch64" ] && a=arm64-v8a; [ "$t" = "armv7" ] && a=armeabi-v7a
+  ALLOWED="$ALLOWED $a"
+done
+if [ -d "$JNILIBS" ]; then
+  for d in "$JNILIBS"/*/; do
+    [ -d "$d" ] || continue
+    name=$(basename "$d")
+    case " $ALLOWED " in
+      *" $name "*) ;;
+      *) rm -rf "$d"; echo "── 清掉不属于本次目标的 ABI: $name ──" ;;
+    esac
+  done
+fi
+
 for t in $TARGETS; do
   case $t in
     aarch64) triple=aarch64-linux-android;    api=24 ;;
@@ -89,8 +121,15 @@ for t in $TARGETS; do
   abi=$t; [ "$t" = "aarch64" ] && abi=arm64-v8a; [ "$t" = "armv7" ] && abi=armeabi-v7a
   key=$(echo "$triple" | tr 'a-z-' 'A-Z_')   # CARGO_TARGET_* 环境变量名用下划线
   echo "── cargo build $triple ──"
-  (cd src-tauri && env "CARGO_TARGET_${key}_LINKER=$NDKBIN/clang.exe" \
-      "CARGO_TARGET_${key}_RUSTFLAGS=-Clink-arg=--target=$triple$api -Clink-arg=-landroid -Clink-arg=-llog -Clink-arg=-lOpenSLES" \
+  # 体积专用 profile 覆盖（只作用于 Android，不影响 Windows 构建）：
+  #   LTO=fat + codegen-units=1 —— 跨 crate 全量内联与死代码消除，比 thin 再多减若干 MB；
+  #     代价是链接从 2~3 分钟涨到十几分钟，运行性能不受损（v0.308.0 实测见 CHANGELOG）。
+  #   --pack-dyn-relocs=android —— 把 .rela.dyn（约 545KB）压成安卓专用格式，minSdk 24 起支持。
+  # panic=abort 没有加：会失去 unwind，Tauri 侧还有 catch_unwind 依赖。
+  (cd src-tauri && env \
+      "CARGO_PROFILE_RELEASE_LTO=fat" "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1" \
+      "CARGO_TARGET_${key}_LINKER=$NDKBIN/clang.exe" \
+      "CARGO_TARGET_${key}_RUSTFLAGS=-Clink-arg=--target=$triple$api -Clink-arg=-landroid -Clink-arg=-llog -Clink-arg=-lOpenSLES -Clink-arg=-Wl,--pack-dyn-relocs=android" \
       "CC_$triple=$NDKBIN/clang.exe" "AR_$triple=$NDKBIN/llvm-ar.exe" \
       "CFLAGS_$triple=--target=$triple$api" \
     cargo build --lib --release --target "$triple" --features tauri/custom-protocol --target-dir "$TARGET_DIR")

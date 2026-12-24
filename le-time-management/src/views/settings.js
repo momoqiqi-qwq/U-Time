@@ -18,6 +18,7 @@ import { createAiSettingsCard } from "./settings/ai.js";
 import { createSyncCard } from "./settings/sync.js";
 import { createKeywordHighlightsCard } from "./settings/highlights.js";
 import { createTaskSettingsCard } from "./settings/tasks.js";
+import { createCppuModeCard } from "./settings/cppuMode.js";
 import { createCppuLoginCard } from "./settings/cppuLogin.js";
 import { createCppuAwardCard } from "./settings/cppuAward.js";
 import { createTestingCard } from "./settings/testing.js";
@@ -103,6 +104,7 @@ export function revealSettingTarget(root, target) {
 export function renderSettings(container, opts = {}) {
   settingsNavState.expanded = [];
   settingsNavState.page = "";
+  const pages = isAndroidRuntime() || container.closest(".android-settings-modal") !== null;
   let initialTarget = true;
   // 插件是异步加载的：注册表变化（导航变化）时重渲染，避免卡片缺位。
   // 批量启停插件时先跳过 —— 每关一个插件都会 emitNavChanged()，不挡就会整页重建 N 次。
@@ -139,6 +141,7 @@ export function renderSettings(container, opts = {}) {
       { id: "shortcuts", create: ({ render }) => createShortcutCard({ settings: S.getState().settings, info, render }), label: "全局快捷键", icon: "keyboard", hint: "命令面板 / 快速捕获 / 插件快捷键", keywords: "快捷键 命令面板 快速捕获 Ctrl Alt 插件快捷键 字母" },
       { id: "lan", create: ({ render }) => createLanCard({ settings: S.getState().settings, info, render }), label: "局域网联动", icon: "network-wired", hint: "手机联动与二维码", keywords: "手机 WiFi 二维码 端口 配对" },
       { id: "plugins", create: ({ render }) => createPluginSettingsCard({ rerender: render }).card, label: "插件管理", icon: "puzzle-piece", hint: "启用 / 导入 / 导出", keywords: "插件 权限 导入 ZIP 启用 停用 开发文档" },
+      { id: "cppu-mode", create: ({ render }) => createCppuModeCard(), label: "警大专用", icon: "building-columns", hint: "我是 CPPU 学生 / 显示开关", keywords: "警大 CPPU 学生 警察大学 门户 通知 教务 一卡通 隐藏 显示 关掉 不显示 开关 非警大" },
       { id: "cppu-login", create: ({ render }) => createCppuLoginCard(), label: "警大登录设置", icon: "gear", hint: "登录重试 / 自动登录", keywords: "警大 门户 账号 登录 自动登录 密码 验证码 重试" },
       { id: "cppu-award", create: ({ render }) => createCppuAwardCard(), label: "警大获奖名单", icon: "trophy", hint: "人名榜开关 / 读取并发", keywords: "警大 获奖 名单 人名榜 排名 个人 团体 绿色 黄色 红色 开关 并发 同时读取 加速" },
       { id: "testing", create: ({ render }) => createTestingCard(), label: "测试", icon: "mobile-screen-button", hint: "手机预览 / 尺寸 / 横竖屏", keywords: "测试 手机版 预览 模拟 手机 内置浏览器 横屏 竖屏" },
@@ -169,8 +172,8 @@ export function renderSettings(container, opts = {}) {
       entry.node.id = `settings-${entry.id}`;
     }
     const settingsNavigator = createSettingsNavigator(settingEntries, settingsNavState, {
-      pages: isAndroidRuntime(),
-      tabs: usesSettingsTabs(getUiPreferences()),
+      pages,
+      tabs: !pages && usesSettingsTabs(getUiPreferences()),
       onPageChange: opts.onPageChange,
       onPickOption: pickSettingOption,
     });
@@ -194,7 +197,7 @@ export function renderSettings(container, opts = {}) {
       revealSettingTarget(entry?.node || content, target);
     }
 
-    const layout = el("div", { class: `settings-layout${isAndroidRuntime() ? " settings-pages" : ""}` }, settingsNavigator.node, content);
+    const layout = el("div", { class: `settings-layout${pages ? " settings-pages" : ""}` }, settingsNavigator.node, content);
     // 设置中心头卡已移除：纯展示内容占掉首屏空间，左侧分类导航本身已承担引导职责。
     wrap.replaceChildren(layout);
     settingsNavigator.apply();
@@ -209,7 +212,7 @@ export function renderSettings(container, opts = {}) {
     initialTarget = false;
   };
   let settingsIdentity = S.getState().settings;
-  const onUiPreferences = () => navigatorController?.setTabs(usesSettingsTabs(getUiPreferences()));
+  const onUiPreferences = () => navigatorController?.setTabs(!pages && usesSettingsTabs(getUiPreferences()));
   window.addEventListener("tide:ui-preferences-changed", onUiPreferences);
   const storeUnsub = S.subscribe(() => {
     if (settingsIdentity === S.getState().settings || !entries) return;
