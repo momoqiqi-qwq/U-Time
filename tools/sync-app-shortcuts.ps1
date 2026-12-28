@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
     把散落在桌面 / 开始菜单 / 任务栏 / DeskBox 里的 U-Time 快捷方式，全部指回「固定运行路径」。
@@ -23,7 +23,7 @@
     额外要扫的目录（递归）。可传多个。
 
 .PARAMETER DeskBoxDir
-    DeskBox 数据目录，默认 C:\Users\yile\DeskBox。
+    DeskBox 数据目录，默认 %USERPROFILE%\\DeskBox。
 
 .PARAMETER DryRun
     只报告会改什么，不写文件。
@@ -41,7 +41,7 @@
 param(
     [string]$AppPath = 'E:\E-Apps\Time Manger\U-Time\UTime.exe',
     [string[]]$ExtraDir = @(),
-    [string]$DeskBoxDir = 'C:\Users\yile\DeskBox',
+    [string]$DeskBoxDir = (Join-Path $env:USERPROFILE 'DeskBox'),
     [switch]$DryRun,
     [switch]$Quiet
 )
