@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     把散落在桌面 / 开始菜单 / 任务栏 / DeskBox 里的 U-Time 快捷方式，全部指回「固定运行路径」。
