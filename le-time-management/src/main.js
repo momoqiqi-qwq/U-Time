@@ -19,7 +19,8 @@ import { initLanPushGate } from "./lanPushGate.js";
 import { initUpdateChecker } from "./updateChecker.js";
 import { showStartupDisclaimer } from "./disclaimer.js";
 import { isMobilePreview } from "./mobilePreview.js";
-import { initAndroidNotifications } from "./androidNotify.js";
+import { initAndroidNotifications, isAndroidRuntime } from "./androidNotify.js";
+import { initKeyboardInset } from "./keyboardInset.js";
 import { renderStartupRecovery } from "./views/startupRecovery.js";
 import { mountStorageStatus } from "./views/storageStatus.js";
 import { finishRefreshMask, mountRefreshMask, revealRefreshMask } from "./loadingMask.js";
@@ -60,6 +61,10 @@ async function boot() {
   // 缩放值本身已由 initUiPreferences → applyUiPreferences → applyUiScale 套用，
   // 这里只负责补挂监听（applyUiScale 幂等，重复调用无副作用）。
   initUiScale();
+  // 键盘内缩（v0.304.0）：APK 上输入法弹出时，底栏钉在屏幕原位，不跟着被压短的视口上移。
+  // 只挂 resize 监听、不碰 DOM，所以位置放在首屏渲染之前之后都一样；门控在 APK 上，
+  // 桌面拖动窗口改高度不会被误判成键盘（见 keyboardInset.js 头部）。
+  initKeyboardInset({ isAndroid: isAndroidRuntime() });
   // 必须在首屏渲染前完成尺寸设置；原生窗体目前不可见，调整尺寸不会再表现为启动时放大。
   // applyWindowSize 内部已吞掉平台/API 错误，失败时仍按配置初始尺寸继续启动。
   await applyWindowSize(getUiPreferences());
@@ -83,15 +88,19 @@ async function boot() {
   // 之前 await 会把通知、采集、提醒、快捷键的初始化一直吊在用户点掉弹窗之后
   // —— 用户把窗晾着，提醒就一直没有注册。
   showStartupDisclaimer().catch((e) => console.warn("免责声明弹窗失败:", e));
-  await initAndroidNotifications();
+  // 即使系统通知权限弹窗还在等待选择，内置插件也应可用。
+  initPluginHost().catch((e) => console.error("插件宿主初始化失败:", e));
   initCapture();
-  initTaskReminders();
   initCommandPalette();
   initUiShot();
+  // 系统授权对话框只影响提醒，等待时仍可进行快速捕获和全局搜索。
+  await initAndroidNotifications();
+  initTaskReminders();
   initGlobalShortcuts().catch((e) => console.warn("全局快捷键不可用:", e));
   // 应用内更新：内部自己延迟 8s 再查，且不 await —— 绝不挡住首屏。
   initUpdateChecker();
-  api.appInfo().then((x) => initAutomation(x?.version || ""), () => initAutomation(""));
+  const appInfo = api.appInfo();
+  appInfo.then((x) => initAutomation(x?.version || ""), () => initAutomation(""));
   // v0.248.0 之前上传的自定义图标是原图 base64（实测单个 1.3 MB）：补缩一次。放到首屏之后，
   // 图片解码 + canvas 不和启动抢主线程；缩不动（解码失败 / 缩完更大）的原样保留。
   setTimeout(() => {
@@ -123,16 +132,16 @@ async function boot() {
     });
     // 手机推回来的数据要不要接收，由电脑端这个确认门决定（挂在全局：推送来的时候
     // 用户多半没开着设置页）。版本带上是为了恢复点能记住是哪版存的。
-    api.appInfo()
+    appInfo
       .then((x) => initLanPushGate(x?.version || ""), () => initLanPushGate(""));
   }
-  // 插件加载放在界面之后，不阻塞首屏
-  initPluginHost().catch((e) => console.error("插件宿主初始化失败:", e));
 }
 
 async function revealAppWindow() {
   const frame = document.querySelector("#app > .app");
-  if (api.isTauri) {
+  // Android 的原生窗口从创建就是可见的（tauri.conf.json 的 visible 只对桌面生效），
+  // 没有「隐藏窗口要等合帧再 show()」这件事 —— 那 32ms 是纯白等，外加一次跨进程 IPC。
+  if (api.isTauri && !isAndroidRuntime()) {
     try {
       // 给 WebView 一个短暂的合帧时间；不依赖隐藏窗口里的 requestAnimationFrame，
       // 某些系统会暂停隐藏页的 RAF。

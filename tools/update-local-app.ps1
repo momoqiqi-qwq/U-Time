@@ -44,7 +44,8 @@ param(
     [string]$Source,
     [string]$Target = 'E:\E-Apps\Time Manger\U-Time\UTime.exe',
     [switch]$Restart,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SkipShortcuts
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,19 @@ function Get-ExeVersion([string]$path) {
 
 function Get-Sha256([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+}
+
+# 铁律十三：把所有旧入口（桌面 / 开始菜单 / 任务栏 / DeskBox）指回固定运行路径。
+# 失败只告警，不影响运行版本身。
+function Sync-Shortcuts {
+    if ($SkipShortcuts) { return }
+    $sync = Join-Path $PSScriptRoot 'sync-app-shortcuts.ps1'
+    if (-not (Test-Path -LiteralPath $sync)) { return }
+    try {
+        & $sync -AppPath $Target -Quiet
+    } catch {
+        Write-Host ("  ⚠ 快捷方式同步失败：{0}（运行版本身没问题）" -f $_.Exception.Message) -ForegroundColor Yellow
+    }
 }
 
 # ---------- 1. 解析版本与源 ----------
@@ -99,6 +113,7 @@ if ($oldVer -eq $Version -and (Test-Path -LiteralPath $Target) -and (Get-Sha256 
         $running = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Target }
         if (-not $running) { Start-Process -FilePath $Target; Write-Host "  已拉起运行版" }
     }
+    Sync-Shortcuts
     exit 0
 }
 
@@ -156,6 +171,9 @@ if ($newHash -ne $srcHash -or $newVer -ne $Version) {
 
 Write-Host ("✓ 运行版已更新：v{0} → v{1}  （SHA256 {2}…）" -f $oldVer, $Version, $newHash.Substring(0, 12)) -ForegroundColor Green
 Write-Host "  下一步（发版收尾）：tools/pin-taskbar.ps1 钉任务栏，见 AGENTS.md 铁律九"
+
+# 铁律十三：新版本就位后，把所有旧入口一并指过来（DeskBox / 桌面 / 开始菜单 / 任务栏）
+Sync-Shortcuts
 
 if ($Restart) {
     Start-Process -FilePath $Target

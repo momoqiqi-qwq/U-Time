@@ -45,7 +45,9 @@ assert.match(rust, /fn open_url_with_shell_execute\(url: &str\)/,
   "Windows 外部打开必须走 ShellExecuteW 封装，避免经命令行启动浏览器时闪出控制台");
 assert.match(rust, /ShellExecuteW\(/,
   "Windows 外部打开必须直接调用系统 Shell API");
-assert.match(rustCargo, /windows-sys = \{ version = "0\.61\.2", features = \["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"\] \}/,
+// 后两个 feature 是 v0.310.0 命令行查询加的（挂父控制台 / 数进程），
+// 正则放宽到"可以追加"，但这两项是 ShellExecuteW 的硬依赖，少一个就编译不过。
+assert.match(rustCargo, /windows-sys = \{ version = "0\.61\.2", features = \["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"(?:, "[A-Za-z0-9_]+")*\] \}/,
   "ShellExecuteW 依赖必须只放在 Windows target 下");
 assert.match(rust, /async fn open_internal\(app: AppHandle, url: String\)/,
   "open_internal 必须是 async 命令：同步命令在主线程的 IPC 回调里建窗，会等不到 WebView2 创建回调而死锁（白屏）");

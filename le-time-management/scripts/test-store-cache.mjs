@@ -34,29 +34,73 @@ assert.ok(!("background" in S.getState().settings),
   "导入带 settings.background 的旧备份后，该键必须被剥掉（自定义背景已移除）");
 assert.equal(S.getState().settings.theme, "classic", "剥掉 background 不能连带弄丢 settings 里的其他字段");
 
-// 改动某一天时，只应让这一天的派生缓存失效。周视图会连续查询多天；若每次拖动一个
-// 时间块都清空整张索引，其余 6 天会在同一轮渲染里重复扫描完整 blocks 数组。
-let filterCalls = 0;
-const trackedBlocks = new Proxy([
-  { id: "day-a", date: "2026-09-10", start: "09:00" },
-  { id: "day-b", date: "2026-09-11", start: "10:00" },
-], {
-  get(target, prop, receiver) {
-    if (prop === "filter") filterCalls++;
-    return Reflect.get(target, prop, receiver);
-  },
-});
+// 以日期和开始时间的实际读取量验证：查询 30 天只遍历一次，改动另一天不重排前一天。
+let dateReads = 0, dayAReads = 0;
+const trackedBlocks = Array.from({ length: 30 }, (_, i) => ({
+  id: "day-" + i,
+  get date() { dateReads++; return S.addDays("2026-09-01", i); },
+  start: "10:00",
+}));
+trackedBlocks[0].start = "09:00";
+trackedBlocks.push({ id: "a-early", date: "2026-09-01", get start() { dayAReads++; return "08:00"; } });
+trackedBlocks.push({ id: "b-early", date: "2026-09-02", start: "09:00" });
 await S.initStore({ tasks: [], blocks: [], settings: {}, plugins: {} });
 S.getState().blocks = trackedBlocks;
-S.blocksOf("2026-09-10");
-S.blocksOf("2026-09-11");
-assert.equal(filterCalls, 2, "首次查询两天时各扫描一次");
-S.updateBlock("day-b", { start: "08:00" });
-S.blocksOf("2026-09-10");
-assert.equal(filterCalls, 2, "更新另一天后，未受影响日期应继续命中缓存");
-assert.deepEqual(S.blocksOf("2026-09-11").map((b) => b.id), ["day-b"]);
-assert.equal(filterCalls, 3, "受影响日期应重新扫描并排序");
+for (let i = 0; i < 30; i++) S.blocksOf(S.addDays("2026-09-01", i));
+assert.ok(dateReads <= 60, "连续查询不应逐日扫描全部排程，读取次数：" + dateReads);
+const firstReads = dayAReads;
+assert.deepEqual(S.blocksOf("2026-09-02").map(b => b.id), ["b-early", "day-1"]);
+S.updateBlock("day-1", { start: "08:00" });
+assert.deepEqual(S.blocksOf("2026-09-01").map(b => b.id), ["a-early", "day-0"]);
+assert.equal(dayAReads, firstReads, "改另一日的时间不应让当前日重排");
+assert.deepEqual(S.blocksOf("2026-09-02").map(b => b.id), ["day-1", "b-early"]);
+S.updateBlock("day-1", { start: "09:00" });
+assert.deepEqual(S.blocksOf("2026-09-02").map(b => b.id), ["day-1", "b-early"], "相同时间稳定按源数组顺序");
+S.updateBlock("b-early", { date: "2026-10-01" });
+assert.deepEqual(S.blocksOf("2026-09-02").map(b => b.id), ["day-1"]);
+assert.deepEqual(S.blocksOf("2026-10-01").map(b => b.id), ["b-early"]);
+S.getState().blocks = [{ id: "after", date: "2026-09-01", start: "08:30" }];
+assert.deepEqual(S.blocksOf("2026-09-01").map(b => b.id), ["after"], "整体撤销必须替换旧日期索引");
+S.getState().blocks = [{ id: "same-count", date: "2026-09-01", start: "08:30" }];
+assert.deepEqual(S.blocksOf("2026-09-01").map(b => b.id), ["same-count"], "等长替换也应失效");
+S.addBlock({ id: "added", date: "2026-09-01", start: "07:30" });
+assert.deepEqual(S.blocksOf("2026-09-01").map(b => b.id), ["added", "same-count"]);
 
+// 任务引用是高频路径：同 ID 仍保持旧的 find() 语义（返回数组中的第一项），
+// 替换为等长新数组也必须重建索引，不能把旧对象留在抽屉和时间块菜单里。
+S.replaceAll({
+  tasks: [{ id: "dup", title: "first" }, { id: "dup", title: "second" }],
+  blocks: [], settings: {}, plugins: {},
+});
+assert.equal(S.taskById("dup").title, "first", "重复 ID 仍返回数组中的首项");
+const firstTask = S.updateTask("dup", { id: "other" });
+assert.equal(S.taskById("other"), firstTask, "改 ID 后能立即定位任务");
+assert.equal(S.taskById("dup").title, "second", "改 ID 后剩余首项接替旧 ID");
+const newest = S.addTask({ id: "dup", title: "newest" });
+assert.equal(S.taskById("dup"), newest, "插入表头改变同名首项");
+S.removeTask("dup");
+assert.equal(S.taskById("dup").title, "second");
+S.getState().tasks[1] = { id: "dup", title: "rebound" };
+S.touch();
+assert.equal(S.taskById("dup").title, "rebound", "原地等长替换后不得返回旧任务");
+let idReads = 0;
+S.getState().tasks = Array.from({ length: 1000 }, (_, i) => ({
+  get id() { idReads++; return "item-" + i; },
+}));
+for (let i = 0; i < 500; i++) assert.equal(S.taskById("item-999"), S.getState().tasks[999]);
+assert.ok(idReads <= 2000, "连续查找不应反复扫描：" + idReads);
+S.replaceAll({ tasks: [{ id: "dup", title: "fresh" }], blocks: [], settings: {}, plugins: {} });
+assert.equal(S.taskById("dup").title, "fresh", "整体替换后任务索引必须失效");
+for (let min = 0; min < 1440; min++) {
+  const time = S.hhmmOf(min);
+  assert.equal(S.mmOf(time), min);
+  assert.equal(S.hhmmOf(min - 1440), time);
+}
+assert.equal(S.mmOf("9:30"), 570);
+assert.equal(S.mmOf("24:00"), 1440);
+assert.equal(S.mmOf("12:00:30"), 720);
+assert.ok(Number.isNaN(S.mmOf("invalid")));
+await S.saveNow();
 /* ── 日期工具统一到 store（v0.206.0）──
    automation.js 原本自带 dateAdd / daysDiff 两份私有实现，跨月、跨年、闰年各写各的；
    统一到 store 之后这两条路径共用一份实现，边界必须在这里钉住。 */

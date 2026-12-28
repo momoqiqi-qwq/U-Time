@@ -9,7 +9,11 @@ const subs = new Set();
 const persistence = createPersistence({ write: (data) => api.saveData(data), snapshot: () => state });
 let batchDepth = 0;
 let batchDirty = false;
-const blockIndexByDate = new Map();
+let blockIndex = null;
+let taskIndex = null;
+
+// 仅为一天内的整数分钟保留格式化结果。非标准输入仍按原有规则转换。
+const clockCache = [];
 
 export function uid(p = "id") {
   return `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -31,12 +35,19 @@ export function weekdayCN(dateStr) {
   return "日一二三四五六"[new Date(y, m - 1, d).getDay()];
 }
 export function mmOf(hhmm) {
+  // 排序、冲突检查的标准时刻不必拆分字符串或分配数组。
+  if (/^\d\d:\d\d$/.test(hhmm)) {
+    return Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+  }
   const [h, m] = hhmm.split(":").map(Number);
   return h * 60 + m;
 }
 export function hhmmOf(min) {
   min = ((min % 1440) + 1440) % 1440;
-  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+  if (clockCache[min]) return clockCache[min];
+  const value = `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+  if (Number.isInteger(min)) clockCache[min] = value;
+  return value;
 }
 export function durLabel(m) {
   if (m < 60) return `${m} 分钟`;
@@ -65,13 +76,23 @@ export function normalizeState(raw = {}) {
   next.automation = next.automation && typeof next.automation === "object" && !Array.isArray(next.automation) ? next.automation : {};
   return next;
 }
-function invalidateBlockIndex(dateStr = null) {
-  if (dateStr) blockIndexByDate.delete(dateStr);
-  else blockIndexByDate.clear();
+// 每份排程只分桶一次。保留原数组顺序，避免改开始时间后，同一时刻的块按旧排序落位。
+function indexBlock(block) {
+  const date = block.date;
+  let day = blockIndex.days.get(date);
+  if (!day) {
+    day = { blocks: [], sorted: null };
+    blockIndex.days.set(date, day);
+  }
+  day.blocks.push(block);
+  day.sorted = null;
+  blockIndex.count++;
 }
 export async function initStore(seed) {
   persistence.reset();
   state = null;
+  blockIndex = null;
+  taskIndex = null;
   const raw = await api.loadData();
   const loaded = raw ?? seed;
   if (raw != null && (typeof raw !== "object" || Array.isArray(raw)
@@ -80,7 +101,6 @@ export async function initStore(seed) {
   }
   // 迁移放在 try 之外：数据来自更新版本时要显式报错，而不是静默换成种子数据
   state = normalizeState(migrateState(loaded));
-  invalidateBlockIndex();
   // 归一化剥掉 settings.background 只改了内存里的对象；不主动写一次的话，那份 base64 图片
   // 会一直躺在数据文件里，直到用户下次改点什么才顺手落盘。导入路径（replaceAll）自带 changed()，
   // 只有启动这条路径需要补这一下。
@@ -99,13 +119,18 @@ function emitChanged() {
   subs.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 }
 function changed() {
+  if (blockIndex && blockIndex.source !== state.blocks) blockIndex = null;
   if (batchDepth > 0) { batchDirty = true; return; }
   emitChanged();
   scheduleSave();
 }
 // 仅请求持久化，不触发界面刷新/自动化。适合滑块、导航位置等高频设置。
 export function persistSoon() { scheduleSave(); }
-export function touch() { changed(); }
+// 直接编辑 getState() 后的通用通知，允许同一数组中替换记录、换 ID 或调换顺序。
+export function touch() {
+  taskIndex = blockIndex = null;
+  changed();
+}
 // 批量修改期间合并刷新与写盘，避免循环中每条记录都触发一次全局更新。
 export async function batchChanges(fn) {
   batchDepth++;
@@ -128,12 +153,18 @@ export function addTask(patch) {
     tags: [], project: "", due: null, dueTime: defaults.defaultDueTime, reminderEnabled: defaults.defaultReminderEnabled, reminderOffsets: null,
     createdAt: Date.now(), isNew: true, ...patch,
   };
-  state.tasks.unshift(t); changed(); return t;
+  if (taskIndex?.source === state.tasks && taskIndex.count === state.tasks.length) {
+    taskIndex.byId.set(t.id, t); // unshift 后，新记录就是同 ID 的首项
+    taskIndex.count++;
+  }
+  state.tasks.unshift(t);
+  changed(); return t;
 }
 export function updateTask(id, patch) {
-  const t = state.tasks.find((x) => x.id === id);
+  const t = taskById(id);
   if (t) {
     Object.assign(t, patch);
+    if (t.id !== id) taskIndex = null;
     if (patch.title !== undefined) {
       for (const b of state.blocks) if (b.taskId === id) b.title = t.title;
     }
@@ -145,23 +176,19 @@ export function removeTask(id) {
   const i = state.tasks.findIndex((x) => x.id === id);
   if (i < 0) return null;
   const [t] = state.tasks.splice(i, 1);
-  const affectedDates = new Set();
-  state.blocks = state.blocks.filter((b) => {
-    if (b.taskId !== id) return true;
-    affectedDates.add(b.date);
-    return false;
-  });
-  affectedDates.forEach(invalidateBlockIndex);
+  state.blocks = state.blocks.filter((b) => b.taskId !== id);
+  blockIndex = null;
+  taskIndex = null;
   changed(); return t;
 }
 export function toggleTask(id) {
-  const t = state.tasks.find((x) => x.id === id);
+  const t = taskById(id);
   if (t) { t.done = !t.done; changed(); }
   return t;
 }
 
 export function markTaskSeen(id) {
-  const t = state.tasks.find((x) => x.id === id);
+  const t = taskById(id);
   if (t?.isNew) { t.isNew = false; changed(); }
   return t;
 }
@@ -182,7 +209,8 @@ export function deleteTaskUndoable(id) {
     });
     state.tasks.unshift(snapshot.task);
     state.blocks = state.blocks.concat(restored);
-    new Set(restored.map((b) => b.date)).forEach(invalidateBlockIndex);
+    blockIndex = null;
+    taskIndex = null;
     changed();
   };
 }
@@ -193,19 +221,16 @@ export function deleteDoneTasksUndoable() {
   const done = state.tasks.filter((t) => t.done);
   if (!done.length) return null;
   const blocksByTask = new Map(done.map((t) => [t.id, []]));
-  const affectedDates = new Set();
   for (const block of state.blocks) {
     const group = blocksByTask.get(block.taskId);
-    if (group) {
-      group.push(block);
-      affectedDates.add(block.date);
-    }
+    if (group) group.push(block);
   }
   // 先生成快照，克隆失败时不改变当前数据。
   const snapshot = structuredClone(done.map((t) => ({ task: t, blocks: blocksByTask.get(t.id) })));
   state.tasks = state.tasks.filter((t) => !blocksByTask.has(t.id));
   state.blocks = state.blocks.filter((b) => !blocksByTask.has(b.taskId));
-  affectedDates.forEach(invalidateBlockIndex);
+  blockIndex = null;
+  taskIndex = null;
   changed();
   return () => {
     const taskIds = new Set(state.tasks.map((t) => t.id));
@@ -224,14 +249,16 @@ export function deleteDoneTasksUndoable() {
     if (!tasks.length) return;
     state.tasks = tasks.concat(state.tasks);
     state.blocks = state.blocks.concat(blocks);
-    new Set(blocks.map((b) => b.date)).forEach(invalidateBlockIndex);
+    blockIndex = null;
+    taskIndex = null;
     changed();
   };
 }
 
 export function placeTask(t, date, startMin = null, cat = "work") {
   const dur = Math.max(15, Number(t.estMin) || 30);
-  const busy = blocksOf(date).filter((b) => !t.id || b.taskId !== t.id);
+  const day = blocksOf(date);
+  const busy = t.id ? day.filter((b) => b.taskId !== t.id) : day;
   let cursor = startMin ?? mmOf(getTaskPreferences(state.settings).autoScheduleStart);
   if (startMin === null) {
     for (const b of busy) {
@@ -244,27 +271,32 @@ export function placeTask(t, date, startMin = null, cat = "work") {
   if (!Number.isFinite(cursor) || cursor < 0 || cursor + dur > 1440) throw new Error("这一天没有足够的空闲时间");
   if (busy.some((b) => cursor < mmOf(b.start) + b.durMin && cursor + dur > mmOf(b.start))) throw new Error("这个时段已有安排，请选择空闲时段");
   // 验证成功后再替换所选日期的安排，保留其他日期的记录。
-  if (t.id) {
+  if (day.length !== busy.length) {
     state.blocks = state.blocks.filter((b) => b.taskId !== t.id || b.date !== date);
-    invalidateBlockIndex(date);
+    blockIndex = null;
   }
   return addBlock({ date, start: hhmmOf(cursor), durMin: dur, title: t.title, taskId: t.id || null, cat });
 }
 
 /* ── 时间块 ── */
 export function blocksOf(dateStr) {
-  const cached = blockIndexByDate.get(dateStr);
-  if (cached) return cached.slice();
-  const blocks = state.blocks.filter((b) => b.date === dateStr).sort((a, b) => mmOf(a.start) - mmOf(b.start));
-  blockIndexByDate.set(dateStr, blocks);
-  return blocks.slice();
+  // 导入 / 撤销会整体换数组。按引用和长度复核，空日期不占缓存。
+  if (blockIndex?.source !== state.blocks || blockIndex.count !== state.blocks.length) {
+    blockIndex = { source: state.blocks, count: 0, days: new Map() };
+    for (const block of state.blocks) indexBlock(block);
+  }
+  const day = blockIndex.days.get(dateStr);
+  if (!day) return [];
+  day.sorted ??= day.blocks.slice().sort((a, b) => mmOf(a.start) - mmOf(b.start));
+  return day.sorted.slice();
 }
 export function addBlock(patch) {
   const b = {
     id: uid("b"), date: todayStr(), start: "09:00", durMin: 30, title: "新时间块",
     taskId: null, cat: "work", createdAt: Date.now(), isNew: true, ...patch,
   };
-  state.blocks.push(b); invalidateBlockIndex(b.date); changed(); return b;
+  if (blockIndex?.source === state.blocks && blockIndex.count === state.blocks.length) indexBlock(b);
+  state.blocks.push(b); changed(); return b;
 }
 export function updateBlock(id, patch) {
   const b = state.blocks.find((x) => x.id === id);
@@ -272,10 +304,11 @@ export function updateBlock(id, patch) {
     const oldDate = b.date;
     const orderChanged = patch.start !== undefined && patch.start !== b.start;
     Object.assign(b, patch);
-    if (oldDate !== b.date) {
-      invalidateBlockIndex(oldDate);
-      invalidateBlockIndex(b.date);
-    } else if (orderChanged) invalidateBlockIndex(b.date);
+    if (oldDate !== b.date) blockIndex = null;
+    else if (orderChanged) {
+      const day = blockIndex?.days.get(b.date);
+      if (day) day.sorted = null;
+    }
     changed();
   }
   return b;
@@ -283,7 +316,18 @@ export function updateBlock(id, patch) {
 export function removeBlock(id) {
   const i = state.blocks.findIndex((x) => x.id === id);
   if (i < 0) return null;
-  const [b] = state.blocks.splice(i, 1); invalidateBlockIndex(b.date); changed(); return b;
+  const [b] = state.blocks.splice(i, 1);
+  const day = blockIndex?.source === state.blocks && blockIndex.days.get(b.date);
+  if (day && blockIndex.count === state.blocks.length + 1) {
+    const at = day.blocks.indexOf(b);
+    if (at >= 0) {
+      day.blocks.splice(at, 1);
+      day.sorted = null;
+      blockIndex.count--;
+      if (!day.blocks.length) blockIndex.days.delete(b.date);
+    }
+  }
+  changed(); return b;
 }
 
 export function markBlockSeen(id) {
@@ -293,11 +337,21 @@ export function markBlockSeen(id) {
 }
 
 /* ── 派生：某天的任务池（未安排且未完成） ── */
-export function poolOf(dateStr) {
-  const scheduled = new Set(blocksOf(dateStr).map((b) => b.taskId).filter(Boolean));
+export function poolOf(dateStr, blocks = blocksOf(dateStr)) {
+  const scheduled = new Set(blocks.map((b) => b.taskId).filter(Boolean));
   return state.tasks.filter((t) => !t.done && !scheduled.has(t.id));
 }
-export function taskById(id) { return state.tasks.find((t) => t.id === id); }
+function ensureTaskIndex() {
+  if (taskIndex?.source === state.tasks && taskIndex.count === state.tasks.length) return taskIndex.byId;
+  const byId = new Map();
+  for (const task of state.tasks) {
+    const id = task.id;
+    if (!byId.has(id)) byId.set(id, task);
+  }
+  taskIndex = { source: state.tasks, count: state.tasks.length, byId };
+  return byId;
+}
+export function taskById(id) { return ensureTaskIndex().get(id); }
 
 /* ── 象限取任务 ── */
 // v0.52.0 拖拽排序：显式 order 优先（无 order 兜底 Infinity → 落回原 due 规则），
@@ -312,14 +366,23 @@ export function tasksOfQuad(q) {
     .filter((t) => t.quad === q)
     .sort(compareTasks);
 }
+export function tasksByQuadrant() {
+  const groups = new Map();
+  for (const t of state.tasks) {
+    if (!groups.has(t.quad)) groups.set(t.quad, []);
+    groups.get(t.quad).push(t);
+  }
+  for (const group of groups.values()) group.sort(compareTasks);
+  return groups;
+}
 
 // 拖拽落点：把 dragId 的任务移到 overId 的前/后。
 // 懒回填：本象限同完成态首次拖拽时才给整组写 order（0..n-1），老数据无感、无迁移。
 // 只允许同象限 + 同完成态之间换位，跨组调用是 no-op（完成沉底语义不破坏）。
 export function moveTaskRelative(dragId, overId, before = true) {
   if (!dragId || dragId === overId) return;
-  const drag = state.tasks.find((t) => t.id === dragId);
-  const over = overId ? state.tasks.find((t) => t.id === overId) : null;
+  const drag = taskById(dragId);
+  const over = overId ? taskById(overId) : null;
   if (!drag || (overId && !over)) return;
   if (over && (over.quad !== drag.quad || over.done !== drag.done)) return;
   const group = state.tasks.filter((t) => t.quad === drag.quad && t.done === drag.done);
@@ -338,14 +401,14 @@ export function moveTaskRelative(dragId, overId, before = true) {
 // 跨象限拖放：保留任务的完成态，并按落点插入目标象限的同完成态分组。
 // overId 为 null 表示落在该分组末尾；与本象限拖放一样回填 order，不影响另一完成态分组。
 export function moveTaskToQuad(dragId, targetQuad, overId = null, before = true) {
-  const drag = state.tasks.find((t) => t.id === dragId);
+  const drag = taskById(dragId);
   const quad = Number(targetQuad);
   if (!drag || !Number.isInteger(quad) || quad < 1 || quad > 4) return drag || null;
   if (quad === drag.quad) {
     if (overId) moveTaskRelative(dragId, overId, before);
     return drag;
   }
-  const over = overId ? state.tasks.find((t) => t.id === overId) : null;
+  const over = overId ? taskById(overId) : null;
   if (overId && (!over || over.quad !== quad || over.done !== drag.done)) return drag;
   const seq = state.tasks
     .filter((t) => t.quad === quad && t.done === drag.done)
@@ -376,7 +439,8 @@ export function removePluginState(id) {
 }
 export function replaceAll(next) {
   state = normalizeState(migrateState(next));
-  invalidateBlockIndex();
+  blockIndex = null;
+  taskIndex = null;
   changed();
 }
 export function saveNow() {

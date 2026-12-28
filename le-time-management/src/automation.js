@@ -26,7 +26,15 @@ function snapshot(){return {tasks:clone(S.getState().tasks),blocks:clone(S.getSt
 // 撤销快照的条数 / 单条体积上限见 automationLogs.js（与 aiAutomation.js 共用）；这里转出，老调用方不用改。
 export { LOG_UNDO_KEEP, pruneLogSnapshots };
 function log(rule,message,before=null){const a=cfg(); a.logs.unshift({id:S.uid('log'),at:Date.now(),rule,message,before:snapshotWithinLimit(before)});a.logs=pruneLogSnapshots(a.logs.slice(0,120));checkedLogs.add(a.logs);S.touch();}
-export async function undoLog(id){const row=getLogs().find(x=>x.id===id);if(!row?.before)throw new Error('这条记录不可撤销');const st=S.getState();st.tasks=row.before.tasks;st.blocks=row.before.blocks;st.inbox=row.before.inbox;log('undo',`撤销：${row.message}`);await S.saveNow();}
+export async function undoLog(id){
+  const row=getLogs().find(x=>x.id===id);
+  if(!row?.before)throw new Error('这条记录不可撤销');
+  // 撤销后继续编辑不能改写历史快照。
+  const st=S.getState(), before=clone(row.before);
+  st.tasks=before.tasks; st.blocks=before.blocks; st.inbox=before.inbox;
+  log('undo',`撤销：${row.message}`);
+  await S.saveNow();
+}
 async function scheduleDue(){
   const st=S.getState(), today=S.todayStr();
   const scheduled=new Set(st.blocks.map(b=>b.taskId).filter(Boolean));
@@ -44,8 +52,14 @@ async function scheduleDue(){
 function addInbox(item){const s=S.getState();s.inbox??=[];const key=item.sourceKey||`${item.source}:${item.title}:${item.when||''}`;if(s.inbox.some(x=>x.sourceKey===key))return null;const row={id:S.uid('in'),status:'new',createdAt:Date.now(),...item,sourceKey:key};s.inbox.unshift(row);S.touch();return row;}
 export function pushInbox(item){return addInbox(item);}
 async function dailyTidy(){
-  const key=`daily:${S.todayStr()}`; if(cfg().lastDaily===key)return; const before=snapshot(); let moved=0;
-  for(const t of S.getState().tasks){if(!t.done&&t.due&&t.due<S.todayStr()){t.due=S.todayStr();moved++;}}
+  const today=S.todayStr(), key=`daily:${today}`; if(cfg().lastDaily===key)return;
+  let before=null, moved=0;
+  for(const t of S.getState().tasks){
+    if(!t.done&&t.due&&t.due<today){
+      before??=snapshot();
+      t.due=today; moved++;
+    }
+  }
   cfg().lastDaily=key; if(moved)log('daily-tidy',`已把 ${moved} 个逾期任务调整到今天`,before); else S.persistSoon();
 }
 function examReminderFromStorage(){

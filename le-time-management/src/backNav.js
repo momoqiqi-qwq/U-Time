@@ -33,6 +33,7 @@ let readView = () => "";
 let applyView = () => {};
 let replaying = false;    // 正在按历史还原：期间不要补格子，否则会自己套自己
 let reclaiming = false;   // 这次 popstate 是自己发起的 reclaim，不能当成用户按了返回
+let viewAfterReclaim = "";
 let lastView = "";        // 当前历史位置代表的视图，用来吞掉「点同一个导航项」的重复压栈
 // 我们自己压了几格。>0 就说明「按一下返回有东西可回」——
 // 顶栏那颗返回按钮据此显示（见 shell.js）。WebView 里拿不到历史长度，只能自己记。
@@ -104,8 +105,15 @@ function onPopState(event) {
   // 分支里会 applyView → switchTo → commit → 刷新返回按钮，那时必须已经减过了。
   depth = Math.max(0, depth - 1);
 
-  // 自己发起的 reclaim：这一格本来就是多余的，退掉就算完事，不关浮层也不切视图。
-  if (reclaiming) { reclaiming = false; return; }
+  // 确认框关闭与进入目标页可能发生在同一帧。等待异步 back 完成后补记该页。
+  if (reclaiming) {
+    reclaiming = false;
+    const target = viewAfterReclaim;
+    viewAfterReclaim = "";
+    if (target) noteViewChange(target);
+    syncGuard();
+    return;
+  }
 
   // 有浮层先关浮层 —— 用户刚退掉的那一格正是浮层打开时压的那一格。
   if (closeTopOverlay()) { syncGuard(); return; }
@@ -190,9 +198,16 @@ export function goBack() {
  */
 export function noteViewChange(view) {
   if (!enabled || replaying || !view) return;
+  if (reclaiming) { viewAfterReclaim = view; return; }
   if (view === lastView) return;
   const hist = historyOf();
   if (hist?.state?.ltmGuard === true) {
+    if (!openOverlays().length) {
+      // 遮罩已撤，MutationObserver 尚未回收。直接把这格改成新页面，保留上一个视图。
+      try { hist.replaceState({ ltmView: view }, ""); } catch { return; }
+      lastView = view;
+      return;
+    }
     // 浮层开着时切视图（插件注册表变化等）：栈顶这格是浮层格，把它的视图名改成新视图。
     // 既不额外压一格（返回键会要多按），也不会让以后退到这一格时跳回旧界面。
     try { hist.replaceState({ ...hist.state, ltmView: view }, ""); } catch { /* 忽略 */ }

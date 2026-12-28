@@ -87,14 +87,15 @@ NSIS_BIN="$(pick_one 'NSIS 安装包' src-tauri/target/release/bundle/nsis/*_"$V
 cp "$NSIS_BIN" "$STAGE/UTime-$VER-x64-setup.exe"
 
 # ---------- 3. Android ----------
-echo "==== [3/3] Android APK（两个 ABI）===="
+echo "==== [3/3] Android APK（arm64 + x86_64）===="
 node ../tools/sync-android-native.js --check
 if [ -d dist ]; then
   mv dist "$ROOT/.workbuddy-ai/tmp/dist-win-v$VER-$(date +%s)"
 fi
 bash scripts/build-android-apk.sh all
-cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk \
-   "$STAGE/UTime-v$VER-universal.apk"
+APK=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+node ../tools/check-release-apk.mjs "$VER" "$APK"
+cp "$APK" "$STAGE/UTime-v$VER-universal.apk"
 
 # ---------- 3.5 清掉 MOTW（网络来源标记）----------
 # 产物只要经过一次浏览器/网盘/GitHub 下载就会被写上 Zone.Identifier，双击时 Windows 弹
@@ -112,8 +113,7 @@ echo "  提示：全局关掉该弹窗（含浏览器/网盘下载的安装包�
 # ---------- 4. 校验 + 摘要 ----------
 echo "==== 校验产物版本 ===="
 # 用 node 而不是 python：本机只装了 `py`（`python` 不在 PATH），原写法在这里必挂。
-# 两个 exe 的版本串按 UTF-16LE 存在；APK 的版本在压缩过的
-# AndroidManifest 里，裸字节都数不到，所以只校验 exe 两件（与历版一致）。
+# 两个 exe 的版本串按 UTF-16LE 存在；APK 在复制进暂存目录前已单独验签并解析 Manifest。
 node -e '
 const fs = require("fs");
 const [ver, ...files] = process.argv.slice(1);
@@ -137,6 +137,15 @@ sha256sum "UTime-$VER-x64-portable.exe" "UTime-$VER-x64-setup.exe" "UTime-v$VER-
 # 安装包构建可能打标记；再次确认运行版仍与保留的便携版一致。
 echo "==== 更新本机运行版 ===="
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PS1_WIN" -Version "$VER" -Restart
+
+# ---------- 5.5 手机端同步（AGENTS.md 铁律十三 · APK 侧）----------
+# 手机连着 adb 就把这版 apk 覆盖装上去（同包名同签名 ⇒ 数据保留）；没设备就静默跳过。
+# 放在 APK 打完之后：update-local-app.ps1 那一步 apk 还不存在（铁律十二的顺序）。
+echo "==== 同步手机端（APK）===="
+APKPS_WIN="$(cygpath -w "$ROOT/tools/sync-android-app.ps1" 2>/dev/null || echo "$ROOT/tools/sync-android-app.ps1")"
+APK_WIN="$(cygpath -w "$STAGE/UTime-v$VER-universal.apk" 2>/dev/null || echo "$STAGE/UTime-v$VER-universal.apk")"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$APKPS_WIN" -Apk "$APK_WIN" \
+  || echo "  ⚠ 手机端同步失败（不影响产物与发布）"
 
 echo ""
 echo "==== 完成 ===="

@@ -385,6 +385,21 @@ async function pressBack(world) {
   assert.deepEqual(STATE.popstate, [], "卸载后不应再留着 popstate 监听");
 }
 
+// 确认开启学生模式后立即进入通知，不能让回收浮层的异步 back 吞掉新页面。
+{
+  const { world, mod, off } = await setup({ view: "market" });
+  const { mask } = world.openMask();
+  await flush();
+  mask.click();
+  world.goto("plug:cppu-notify"); mod.noteViewChange("plug:cppu-notify");
+  await flush();
+  assert.equal(world.history.state.ltmView, "plug:cppu-notify");
+  assert.equal(world.history.depth, 1);
+  await pressBack(world);
+  assert.equal(world.current, "market");
+  off();
+}
+
 // 11. v0.44.1 顶栏返回按钮的数据源：canGoBack() / goBack()。
 //     这两条是「按钮该不该出现」与「点了有没有用」的唯一依据，
 //     而 WebView 里拿不到历史长度，只能靠 backNav 自己记的 depth —— 记错就会

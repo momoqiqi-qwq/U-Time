@@ -48,6 +48,8 @@ function queueTaskbarBadge(count) {
 }
 
 const registry = new Map();   // id -> { manifest, source, enabled, error }
+// 实例标记是宿主内部状态，不能放到 getRegistry() 返回的可复制清单中。
+const instances = new Map();
 const eventBus = new Map();   // event -> Set<{ pluginId, fn }>
 const listeners = { navChanged: new Set() };
 const httpCache = new Map();
@@ -201,7 +203,9 @@ async function loadManifest(id, source) {
     return { ...man, platforms: man.platforms ? { ...man.platforms } : undefined };
   }
   const raw = await api.readPluginFile(`${id}/manifest.json`);
-  return JSON.parse(raw);
+  const manifest = JSON.parse(raw);
+  if (manifest.id && manifest.id !== id) throw new Error("插件清单 ID 与目录不一致");
+  return manifest;
 }
 
 // WebView / 反向代理在资源缺失或命中兜底页时会返回 200 + 一整段 HTML，
@@ -247,8 +251,9 @@ async function loadCode(man, source) {
 }
 
 /* ── 注入给插件的 API ── */
-function makeApi(man, source) {
+function makeApi(man, source, instance) {
   const pid = man.id;
+  const current = () => instances.get(pid) === instance;
   const ns = () => S.pluginState(pid).storage;
   return {
     id: pid,
@@ -350,6 +355,7 @@ function makeApi(man, source) {
       },
       onDispose(fn) {
         requirePermission(man, pid, "ui");
+        if (!current()) return;
         if (!pluginDisposers.has(pid)) pluginDisposers.set(pid, new Set());
         pluginDisposers.get(pid).add(fn);
       },
@@ -402,6 +408,7 @@ function makeApi(man, source) {
       },
       registerView(def) {
         requirePermission(man, pid, "ui");
+        if (!current()) return;
         // `immersive: true` = 该视图要占满整屏，窄屏下隐藏 APP 全局底栏（见 shell.js 的
         // `.rail-hidden` 与 styles.css）。适合「一屏内要放下大块内容」的视图（如课程表：
         // 7 天 × 全部节次要在一屏里排开，底栏那 ~50px 直接决定末尾节次是否要滚动）。
@@ -412,10 +419,11 @@ function makeApi(man, source) {
           ...(pid === "shiguang-schedule" && api.isTauri
             ? { render: (el, ctx) => renderNativeSchedule(el, ctx, def.render) }
             : {}) });
-        emitNavChanged();
+        if (registry.get(pid).loaded) emitNavChanged();
       },
       registerTaskAction(def) {
         requirePermission(man, pid, "ui");
+        if (!current()) return;
         taskActions.push({ ...def, pluginId: pid });
       },
     },
@@ -476,6 +484,7 @@ function makeApi(man, source) {
     events: {
       on(name, fn) {
         requirePermission(man, pid, "events");
+        if (!current()) return;
         if (!eventBus.has(name)) eventBus.set(name, new Set());
         eventBus.get(name).add({ pluginId: pid, fn });
       },
@@ -635,6 +644,7 @@ export async function emitPluginEvent(name, data) {
 }
 
 function removeRegistrations(id) {
+  instances.delete(id);
   // 先撤等待蒙版：视图被拆掉时如果还挂着等待，蒙版会永远留在屏幕上（最优先，别挪到后面）。
   releasePluginWaits(id);
   for (const dispose of pluginDisposers.get(id) || []) {
@@ -651,16 +661,32 @@ function removeRegistrations(id) {
   }
 }
 
+// 入口同步注册的多个视图由调用方在本轮结束时一起公布。保留异步注册的即时通知，
+// 同时避免已被重新扫描或停用的旧入口在迟到回调中插入过期视图。
+function executePlugin(rec, code) {
+  const pid = rec.id;
+  if (registry.get(pid) !== rec || S.pluginState(pid).enabled === false) return;
+  removeRegistrations(pid);
+  const instance = Symbol(pid);
+  instances.set(pid, instance);
+  const bridge = makeApi(rec.manifest, rec.source, instance);
+  try {
+    new Function("tide", `"use strict";\n${code}`)(bridge);
+    rec.loaded = true;
+  } catch (error) {
+    removeRegistrations(pid);
+    throw error;
+  }
+}
+
 async function runPlugin(id, source) {
   const rec = registry.get(id);
+  if (!rec?.manifest) return;
   try {
     rec.error = null;
     rec.loaded = false;
-    removeRegistrations(id);
     const code = await loadCode(rec.manifest, source);
-    // 受控沙箱：插件只拿到 tide API，拿不到全局 window
-    new Function("tide", `"use strict";\n${code}`)(makeApi(rec.manifest, source));
-    rec.loaded = true;
+    if (!rec.loaded) executePlugin(rec, code);
   } catch (e) {
     rec.error = String(e && e.message || e);
     console.error(`插件 ${id} 加载失败:`, e);
@@ -679,7 +705,6 @@ export async function initPluginHost() {
     try {
       rec.manifest = await loadManifest(id, source);
       rec.manifest.id = rec.manifest.id || id;
-      S.pluginState(id);
       if (S.pluginState(id).enabled !== false) rec.code = await loadCode(rec.manifest, source);
     } catch (e) {
       rec.error = String(e && e.message || e);
@@ -687,19 +712,20 @@ export async function initPluginHost() {
     return rec;
   }));
 
-  // 清单和入口文件并行读取；插件执行之间主动让出主线程，避免大插件连续解析造成首屏卡顿。
+  // 小入口共用一次空闲调度；大入口用完 4ms 预算后，下一个入口先让出主线程。
+  let deadline = 0;
   for (const rec of records) {
-    if (!rec.manifest || rec.error || S.pluginState(rec.id).enabled === false) continue;
-    await yieldUi();
+    if (!rec.manifest || rec.error || rec.code == null) continue;
+    if (!deadline || performance.now() >= deadline) {
+      await yieldUi();
+      deadline = performance.now() + 4;
+    }
     try {
-      removeRegistrations(rec.id);
-      new Function("tide", `"use strict";\n${rec.code}`)(makeApi(rec.manifest, rec.source));
-      rec.loaded = true;
-      rec.code = null;
+      if (!rec.loaded && rec.code != null) executePlugin(rec, rec.code);
     } catch (e) {
       rec.error = String(e && e.message || e);
       console.error(`插件 ${rec.id} 加载失败:`, e);
-    }
+    } finally { rec.code = null; }
   }
   emitNavChanged();
 }

@@ -18,7 +18,7 @@ assert.deepEqual(hexes, [], "emptyArt.js 里不该写死颜色（只允许 var()
 /* 2. 接入点 */
 const quad = read("src/views/quadrant.js");
 assert.match(quad, /import \{ emptyArt \} from "\.\.\/emptyArt\.js"/, "四象限必须用 emptyArt");
-assert.match(quad, /classList\.toggle\("is-empty", S\.tasksOfQuad\(def\.q\)\.length === 0\)/,
+assert.match(quad, /classList\.toggle\("is-empty", allTasks\.length === 0\)/,
   "空象限判定必须看象限真实任务数（搜索 / 筛选筛空不算空）");
 for (const n of [1, 2, 3, 4]) assert.match(quad, new RegExp(`\\n  ${n}: "`), `象限 ${n} 缺少空状态文案`);
 const inbox = read("src/views/inbox.js");

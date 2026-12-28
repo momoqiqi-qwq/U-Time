@@ -69,7 +69,21 @@ const SOURCES = [
  * 通知小图标必须我们自己给：系统会把通知的 small icon **整体染成单色剪影**，
  * 只认 alpha，拿彩色实心的启动器图标去用就是一坨白块。
  */
-const RESOURCES = ["app/src/main/res/drawable/ic_stat_letime.xml"];
+const RESOURCES = [
+  "app/src/main/res/drawable/ic_stat_letime.xml",
+  // v0.307.0 起主题 parent 从 Theme.MaterialComponents 换成 Theme.AppCompat（不再依赖
+  // com.google.android.material）。这两份必须纳入镜像，否则 `tauri android init` 重建 gen
+  // 后会退回 MaterialComponents —— 而依赖已删，构建直接失败。
+  "app/src/main/res/values/themes.xml",
+  "app/src/main/res/values-night/themes.xml",
+];
+/**
+ * 我们维护的 Gradle 构建脚本（镜像 → gen 整份覆盖）。
+ *
+ * 它是 tauri init 的生成物，但里面有几条是我们必须保留的：release 的 R8 + 资源收缩、
+ * 签名配置、依赖清单（已删 Material）。不进清单的话 gen 重建一次就全没了。
+ */
+const GRADLE_FILES = ["app/build.gradle.kts"];
 const MANIFEST = "app/src/main/AndroidManifest.xml";
 const FILE_PATHS = "app/src/main/res/xml/file_paths.xml";
 /** Android 8.0 起「安装未知来源应用」是按应用授权，没有它系统安装器会被静默拦掉。 */
@@ -116,7 +130,7 @@ if (!fs.existsSync(GEN)) {
 
 /** 镜像里我们完整拥有的文件（相对 gen/android 与 android/gradle 两边的路径 1:1）。 */
 function ownedFiles() {
-  return [...SOURCES.map((name) => `${KOTLIN_DIR}/${name}`), ...RESOURCES];
+  return [...SOURCES.map((name) => `${KOTLIN_DIR}/${name}`), ...RESOURCES, ...GRADLE_FILES];
 }
 
 function captureKotlin() {

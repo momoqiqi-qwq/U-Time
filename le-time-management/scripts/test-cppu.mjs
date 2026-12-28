@@ -1015,9 +1015,12 @@ const planModel = {
     { name: 'A205', slots: new Map([['01', '1'], ['03', '1']]) },
     { name: 'A101', slots: new Map([['01', '2'], ['03', '2']]) },
   ]]],
-  day: '2026-12-01',
+  // 日期必须挑过去的固定日子：jwRoomPlanHtml 用 day === jwDayISO(0) 判「今天」，
+  // 写成未来的某天就会在真正到那天时被当成今天，/这天没课/ 断言随日期漂移（2026-12-01 踩过）。
+  // 2020-12-01 是周二、2020-12-03 是周四，与用例原本的星期一致。
+  day: '2020-12-01',
 };
-jwState.data.qjCourse = [{ SKRQ: '2026-12-01', JC: '03', DDMC: 'A201', KCMC: '高等数学' }];
+jwState.data.qjCourse = [{ SKRQ: '2020-12-01', JC: '03', DDMC: 'A201', KCMC: '高等数学' }];
 const planHtml = jwRoomPlanHtml(planModel);
 assert.match(planHtml, /A 栋 2 层/, '要去的楼与楼层从课表地点来');
 assert.match(planHtml, /高等数学 · 5-6 节 · A201/, '副行给出课程 / 节次 / 教室');
@@ -1026,7 +1029,7 @@ assert.match(planHtml, /A203/, '这节空闲的教室号要直接列出来');
 assert.doesNotMatch(planHtml, /A101/, '别的楼层不进这张卡');
 
 // 这天没课：往后 7 天找最近一节，并说明是哪天
-jwState.data.qjCourse = [{ SKRQ: '2026-12-03', JC: '01', DDMC: 'A101', KCMC: '大学物理' }];
+jwState.data.qjCourse = [{ SKRQ: '2020-12-03', JC: '01', DDMC: 'A101', KCMC: '大学物理' }];
 const awayHtml = jwRoomPlanHtml(planModel);
 assert.match(awayHtml, /这天没课/, '这天没课要说清楚');
 assert.match(awayHtml, /12-03 周/, '顺便告诉用户下一次课是哪天');
@@ -1217,11 +1220,12 @@ jwState.data.qjRecord = [];
 assert.match(jwRiskHtml(), /教务还没返回本学期课次/, '课表没拉到时给可操作的空态，不画一张空表');
 /* 学期缓存真跑：放假后那次打开，缓存里的旧 term 必须被拒，别让整页按上学期算 */
 const shiftDay = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
-storageData.jwCache = { username: null, term: { code: '2025-2026-2', termStart: shiftDay(-300), termEnd: shiftDay(-120), at: Date.now() - 120 * 86400000 }, keep: {}, at: {}, prefs: {} };
+state.username = '2025000001';
+storageData.jwCache = { username: state.username, term: { code: '2025-2026-2', termStart: shiftDay(-300), termEnd: shiftDay(-120), at: Date.now() - 120 * 86400000 }, keep: {}, at: {}, prefs: {} };
 jwState.term = null;
 await jwRestoreCache();
 assert.equal(jwState.term, null, '学期结束日已过 4 个月的缓存 term 不能恢复，否则课表与考勤按上学期算');
-storageData.jwCache = { username: null, term: { code: '2026-2027-1', termStart: shiftDay(-60), termEnd: shiftDay(180), at: Date.now() }, keep: {}, at: {}, prefs: {} };
+storageData.jwCache = { username: state.username, term: { code: '2026-2027-1', termStart: shiftDay(-60), termEnd: shiftDay(180), at: Date.now() }, keep: {}, at: {}, prefs: {} };
 await jwRestoreCache();
 assert.equal(jwState.term?.code, '2026-2027-1', '学期内的缓存 term 要复用，不能每次进页面都去问教务');
 assert.equal(jwTermFresh({ code: '2026-2027-1', jxStart: shiftDay(-50), at: Date.now() - 40 * 86400000 }), false, '没有结束日期的老缓存按写入时间兜 30 天');
@@ -1614,6 +1618,7 @@ storageData.username = '2025000001';
 vaultData.secret = JSON.stringify({ password: 'pw' });
 vaultData.cookies = JSON.stringify([{ url: 'https://portal-jw.cppu.edu.cn', cookie: 'tp_up=expired-ticket' }]);
 storageData.jwCache = {
+  username: storageData.username,
   at: { xkTask: Date.parse('2026-09-22T13:21:00'), xkResult: Date.parse('2026-09-22T13:21:00') },
   keep: { xkTask: [{ ID: 'old-task', XKRWMC: '缓存里的旧任务', KKXNXQ: '20262027-1', XKRWZT: '3' }], xkResult: [] },
   prefs: {},
@@ -1711,8 +1716,10 @@ assert.ok(bannerRefreshHtml('<img src=x onerror=alert(1)>', 'card-refresh').incl
 assert.ok(bannerRefreshHtml('x', 'card-refresh').includes('data-card-refresh'), '一卡通横幅要带自己的 data 标记');
 assert.ok(source.includes('ui.status.innerHTML = bannerRefreshHtml(state.error, "banner-refresh")'),
   '通知视图「登录失败 / 拉取失败」的状态行必须整条换成横幅');
-assert.ok(source.includes('if (e.target.closest("[data-banner-refresh]")) loadPage(1);'),
-  '点通知视图横幅要等于点工具栏「刷新」= loadPage(1)；状态行每次重绘都换按钮，所以挂容器委托');
+assert.ok(source.includes('if (e.target.closest("[data-banner-refresh]")) refresh();') &&
+  source.includes('el.querySelector("[data-refresh]").addEventListener("click", refresh)') &&
+  source.includes('const refresh = () => refreshNotices(el);'),
+  '通知横幅和工具栏必须都走可恢复离线会话的刷新入口');
 assert.ok(source.includes('if (warn) status.innerHTML = bannerRefreshHtml(text, "card-refresh");'),
   '一卡通的状态行在 warn 时也要整条变成横幅');
 assert.ok(source.includes("'refresh'"), '一卡通的点击委托要认得 refresh 这个动作名');

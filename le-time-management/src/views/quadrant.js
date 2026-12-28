@@ -1,7 +1,6 @@
 // 四象限视图 —— 概念稿 03「权衡」
 import * as S from "../store.js";
 import { el, newBadge, QUADS, popmenu, toast } from "../ui.js";
-import { taskActions } from "../pluginHost.js";
 import { pluginDisplayName, pluginDisplayIcon } from "../pluginAppearance.js";
 import { openTaskDrawer } from "./drawer.js";
 import { reducedMotion } from "../motion.js";
@@ -9,7 +8,9 @@ import { getKeywordHighlights, highlightedText } from "../keywordHighlights.js";
 import { getTaskPreferences } from "../taskPreferences.js";
 import { createKeyedNodes } from "../keyedNodes.js";
 import { withSearchGlyph } from "../searchField.js";
+import { indexRecord, normalizeRecordQuery, taskSearchFields, scoreRecord } from "../searchMatch.js";
 import { emptyArt } from "../emptyArt.js";
+import { attachSelectionGlow } from "../selectionGlow.js";
 
 // v0.249.0 空象限的线稿说明：跟各象限 tip 同一口径（I 别再犹豫 / II 复利 / III 批量 / IV 休息）。
 const EMPTY_COPY = {
@@ -22,9 +23,7 @@ const EMPTY_COPY = {
 // 展开状态跨重渲染保持
 const expandedCards = new Set();
 
-function taskCard(t, scheduled) {
-  const state = S.getState();
-  const highlightCfg = getKeywordHighlights(state.settings);
+function taskCard(t, scheduled, highlightCfg) {
   const hasNote = !!(t.note && t.note.trim());
   // 标题现在一律换行完整显示（卡片随内容变高），不再截断，
   // 所以「可展开」只服务于备注/原始消息，不再由标题长度触发。
@@ -488,14 +487,20 @@ function emptyArtNode(q) {
   return node;
 }
 
-function quadrantCell(def, matches) {
+// 卡片只展示附件有无和第一条排程的开始时间；不能把附件正文、插件图标或整组排程写入签名。
+function taskCardSignature(t, scheduled, appearance) {
+  return JSON.stringify([t.id, t.title, t.note, t.project, t.done, t.estMin, t.due, t.dueTime,
+    t.isNew, t.sourcePlugin, !!t.attachments?.length, scheduled?.start, appearance]);
+}
+
+function quadrantCell(def) {
   const list = el("div", { class: "tks" });
   const trash = el("div", { class: "task-trash-target", "aria-hidden": "true" },
     el("span", {}, "滑到这里删除"),
     el("i", { "aria-hidden": "true" }, "×"),
   );
   const cell = el("div", { class: `q ${def.cls}`, "data-quad": def.q },
-    el("span", { class: "rn" }, def.rn),
+    el("span", { class: "rn", "aria-hidden": "true" }, def.rn),
     el("div", { class: "qh" }, el("span", { class: "sq" }), el("b", {}, def.title),
       el("span", { class: "cnt" })),
     el("div", { class: "tip" }, def.tip),
@@ -507,29 +512,30 @@ function quadrantCell(def, matches) {
   const dragCtl = attachListDrag(list);
 
   const reconcileCards = createKeyedNodes(list);
-  let lastSignature = "";
-  const renderList = () => {
-    const tasks = S.tasksOfQuad(def.q).filter(matches);
-    const state = S.getState();
-    const taskIds = new Set(tasks.map((task) => task.id));
-    const blocks = state.blocks.filter((block) => taskIds.has(block.taskId));
-    const appearance = JSON.stringify([getKeywordHighlights(state.settings), state.settings.pluginOverrides, getTaskPreferences(state.settings)]);
-    const signature = JSON.stringify([tasks, blocks, appearance]);
-    if (signature === lastSignature) return;
-    lastSignature = signature;
+  const count = cell.querySelector(".cnt");
+  let previous = [];
+  cell._refresh = (allTasks, matches, scheduledByTask, appearance, highlightCfg) => {
+    // 即使过滤前后都没有可见卡片，真实空象限状态也可能已变化。
+    cell.classList.toggle("is-empty", allTasks.length === 0);
+    const rows = [];
+    let open = 0;
+    for (const task of allTasks) {
+      if (!matches(task)) continue;
+      if (!task.done) open++;
+      const scheduled = scheduledByTask.get(task.id);
+      rows.push({ key: task, signature: taskCardSignature(task, scheduled, appearance) });
+    }
+    if (rows.length === previous.length && rows.every(({ key, signature }, i) =>
+      key === previous[i].key && signature === previous[i].signature)) return rows.length;
     swipeCtl.cancel();
-    dragCtl.cancel(); // 手势会话中外部刷新（插件/订阅）→ 先复位再重建，防孤儿引用
-    const scheduled = new Map();
-    for (const block of blocks) if (!scheduled.has(block.taskId)) scheduled.set(block.taskId, block);
-    reconcileCards(tasks.map((task) => ({ key: task.id,
-      signature: JSON.stringify([task, scheduled.get(task.id), appearance]), create: () => taskCard(task, scheduled.get(task.id)) })));
-    cell.querySelector(".cnt").textContent = `${tasks.filter((t) => !t.done).length} 项`;
-    // 只有象限里真的一条任务都没有才出插画；被搜索 / 筛选筛空的不算（见 ui-accents.css）
-    cell.classList.toggle("is-empty", S.tasksOfQuad(def.q).length === 0);
+    dragCtl.cancel();
+    previous = rows;
+    reconcileCards(rows.map(({ key, signature }) => ({ key, signature,
+      create: () => taskCard(key, scheduledByTask.get(key.id), highlightCfg) })));
+    count.textContent = `${open} 项`;
+    return rows.length;
   };
-  renderList();
-  cell._refresh = renderList;
-
+  count.textContent = "0 项";
   // Alt+↑/↓ 键盘重排（与拖拽同一条 store 路径；只在同完成态组内移动，到边界忽略）
   list.addEventListener("keydown", (e) => {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -577,36 +583,91 @@ function quadrantCell(def, matches) {
   }, 120));
   form.append(el("button", { class: "btn pri sm", onclick: submit }, "保存"), el("button", { class: "btn ghost sm", onclick: () => { input.value = ""; form.style.display = "none"; addBtn.style.display = ""; } }, "取消"));
   cell.append(addBtn, form);
-  cell._refresh = () => { renderList(); };
   return cell;
 }
 
 export function renderQuadrant(container) {
   let filter = "all", query = "";
-  const matches = (t) => (filter === "all" || (filter === "done" ? t.done : !t.done)) &&
-    [t.title, t.note, t.project, ...(t.tags || [])].join(" ").toLowerCase().includes(query);
-  const cells = QUADS.map((q) => quadrantCell(q, matches));
-  // v0.184.0：框内不再写中文占位词，只留一颗放大镜（见 src/searchField.js）。
-  const search = el("input", { class: "task-search", placeholder: "", "aria-label": "搜索任务", oninput: (e) => { query = e.target.value.trim().toLowerCase(); cells.forEach(c => c._refresh()); } });
+  const cells = QUADS.map(quadrantCell);
+  let groups, scheduled, highlightCfg, searchFields;
+  let appearance = 0, lastHighlights = "", lastOverrides = new Map();
+  const matches = (t) => {
+    if (filter !== "all" && (filter === "done") !== !!t.done) return false;
+    if (!query) return true;
+    if (!searchFields.has(t)) searchFields.set(t, indexRecord(taskSearchFields(t)));
+    return scoreRecord(searchFields.get(t), query) >= 0;
+  };
+  // 输入或切换筛选只用已排序的任务；业务变化后重建索引，涵盖原地换绑任务的时间块。
+  const refreshData = () => {
+    const { settings, blocks } = S.getState();
+    groups = S.tasksByQuadrant();
+    scheduled = new Map();
+    for (const block of blocks) {
+      if (block.taskId && !scheduled.has(block.taskId)) scheduled.set(block.taskId, block);
+    }
+    searchFields = new WeakMap();
+    highlightCfg = getKeywordHighlights(settings);
+    const highlights = JSON.stringify(highlightCfg);
+    const overrides = new Map();
+    for (const [id, value] of Object.entries(settings.pluginOverrides || {})) {
+      overrides.set(id, { name: value?.name, icon: value?.icon });
+    }
+    // 自定义图标可能是大段 base64，只比较字符串，不把它复制进每张卡。
+    if (lastHighlights !== highlights || overrides.size !== lastOverrides.size ||
+        [...overrides].some(([id, value]) => value?.name !== lastOverrides.get(id)?.name || value?.icon !== lastOverrides.get(id)?.icon)) {
+      appearance++;
+    }
+    lastHighlights = highlights;
+    lastOverrides = overrides;
+  };
+  const refreshLists = () => {
+    let found = 0;
+    cells.forEach((cell, i) => {
+      const tasks = groups.get(QUADS[i].q) || [];
+      found += cell._refresh(tasks, matches, scheduled, appearance, highlightCfg);
+    });
+    noMatches.hidden = !query || found > 0;
+  };
+  const search = el("input", { class: "task-search", type: "search", placeholder: "",
+    "aria-label": "搜索任务，支持原文、拼音首字母和跳字简写",
+    oninput: (e) => {
+      const next = normalizeRecordQuery(e.target.value);
+      if (next === query) return;
+      query = next;
+      refreshLists();
+    } });
   const searchBox = withSearchGlyph(search);
+  const noMatches = el("div", { class: "task-search-empty", role: "status", hidden: true },
+    "当前筛选下没有匹配的任务。试试原文、拼音首字母或跳字简写，如“数学建模”可搜 sxjm 或 sjm。");
   const grid = el("div", { class: "quad-grid" }, cells);
-
+  const chips = el("div", { class: "task-filters", role: "group", "aria-label": "任务状态" });
+  const filterButtons = new Map();
   let chipSignature = "";
   const refreshChips = () => {
     const all = S.getState().tasks;
-    const open = all.filter((t) => !t.done);
-    const signature = `${filter}:${all.length}:${open.length}`;
+    const open = all.reduce((count, t) => count + !t.done, 0);
+    const signature = `${filter}:${all.length}:${open}`;
     if (signature === chipSignature) return;
     chipSignature = signature;
-    chips.innerHTML = "";
-    for (const [id, label, count] of [["all", "全部", all.length], ["open", "待办", open.length], ["done", "已完成", all.length - open.length]]) {
-      chips.append(el("button", { class: "chip", "aria-pressed": String(filter === id), onclick: () => { filter = id; cells.forEach(c => c._refresh()); refreshChips(); } }, `${label} ${count} 项`));
+    for (const [id, label, count] of [["all", "全部", all.length], ["open", "待办", open], ["done", "已完成", all.length - open]]) {
+      if (!filterButtons.has(id)) {
+        const button = el("button", { class: "chip", onclick: () => {
+          filter = id;
+          refreshLists();
+          refreshChips();
+        } });
+        filterButtons.set(id, button);
+        chips.append(button);
+      }
+      const button = filterButtons.get(id);
+      button.setAttribute("aria-pressed", String(filter === id));
+      button.textContent = label + " " + count + " 项";
     }
-    const done = all.length - open.length;
+    const done = all.length - open;
     clearDoneBtn.disabled = done === 0;
     clearDoneBtn.textContent = done ? `清理已完成 ${done} 项` : "清理已完成";
+    return true;
   };
-  const chips = el("div", {});
 
   // 一键清理已完成：与单条删除同一套「删了给撤销」语义，整批一次撤销（连同各自的排程）。
   const clearDoneBtn = el("button", {
@@ -629,14 +690,22 @@ export function renderQuadrant(container) {
       chips,
       clearDoneBtn,
     ),
-    searchBox, grid,
+    searchBox, noMatches, grid,
   );
   container.append(wrap);
 
+  refreshData();
+  refreshLists();
   refreshChips();
+  const glow = attachSelectionGlow(chips, { selector: '.chip[aria-pressed="true"]' });
+  let layoutFrame = 0;
   const un = S.subscribe(() => {
-    cells.forEach((c) => c._refresh && c._refresh());
-    refreshChips();
+    refreshData();
+    refreshLists();
+    // 只有统计数字变化才可能移动选中块。多次刷新共用一帧，不在每次写卡片后强制测量整页。
+    if (refreshChips() && !layoutFrame) {
+      layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; glow.sync(false); });
+    }
   });
-  container._unsub = un;
+  container._unsub = () => { un(); cancelAnimationFrame(layoutFrame); glow.dispose(); };
 }

@@ -22,7 +22,7 @@
 }
 .settings-layout-button:hover,
 .settings-layout-button:focus-visible { color: var(--deep); }
-.settings-layout-button:focus-visible { outline: none; }
+.settings-layout-button:focus-visible { outline: 2px solid var(--deep); outline-offset: 2px; }
 .settings-layout-button:focus-visible .settings-layout-arrow { text-decoration: underline; }
 .settings-layout-arrow {
   display: inline-block;

@@ -49,6 +49,16 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             app.manage(AndroidSystemBar(handle));
             Ok(())
         })
+        // Wry owns the WebViewClient. Replay insets on the main document after each navigation.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let _ = webview.with_webview(|webview| {
+                    webview.jni_handle().exec(|env, activity, _| {
+                        let _ = env.call_method(activity, "onPageFinished", "()V", &[]);
+                    });
+                });
+            }
+        })
         .build()
 }
 

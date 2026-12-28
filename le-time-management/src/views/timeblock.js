@@ -4,6 +4,7 @@ import { el, popmenu, toast, pointerDrag } from "../ui.js";
 import { openTaskDrawer } from "./drawer.js";
 import { previewSchedule } from "../scheduleConflict.js";
 import { getTaskPreferences } from "../taskPreferences.js";
+import { createKeyedNodes } from "../keyedNodes.js";
 import { closeLayer, reducedMotion } from "../motion.js";
 import { createTimeViewSwitcher, createTimeViewZoom, attachViewZoomGestures, renderTimeView } from "./timeViews.js";
 
@@ -30,7 +31,7 @@ export function renderTimeblock(container) {
   const switcher = createTimeViewSwitcher({ current: viewMode, onChange: (mode) => {
     viewMode = mode;
     S.getState().settings.timeViewMode = mode;
-    S.saveNow();
+    S.persistSoon();
     switcher.setCurrent(mode);
     syncView();
   } });
@@ -96,12 +97,28 @@ export function renderTimeblock(container) {
     return card;
   }
 
-  function renderPool() {
-    const items = S.poolOf(curDate);
-    poolTitle.textContent = `待安排 · ${items.length} 件`;
-    poolList.replaceChildren(
-      ...(items.length ? items.map(poolCard) : [el("div", { class: "empty" }, "全部安排完了", el("br"), "也可以在下方添加空白时间块")]),
-    );
+  const reconcilePool = createKeyedNodes(poolList);
+  let poolSnapshot;
+  function renderPool(dayBlocks) {
+    const items = S.poolOf(curDate, dayBlocks);
+    // 改时间块时，常常只改变了时间轴。逐个核对任务身份及卡片取用的字段，
+    // 避免为整个任务池重新生成签名、遍历 DOM；同 ID 的新对象仍需重新绑定拖动。
+    if (poolSnapshot?.length === items.length && items.every((t, i) => {
+      const row = poolSnapshot[i];
+      return t === row.key && t.id === row.id && t.title === row.title && t.estMin === row.estMin &&
+        t.due === row.due && t.cat === row.cat && t.__cat === row.override && t.tags?.[0] === row.tag;
+    })) return;
+    poolSnapshot = items.map(t => ({
+      key: t, id: t.id, title: t.title, estMin: t.estMin, due: t.due, cat: t.cat, override: t.__cat, tag: t.tags?.[0],
+    }));
+    const title = `待安排 · ${items.length} 件`;
+    if (poolTitle.textContent !== title) poolTitle.textContent = title;
+    reconcilePool(items.length ? items.map(t => ({
+      key: t,
+      signature: JSON.stringify([t.id, t.title, t.estMin, t.due, catOf(t), catLabelOf(t)]),
+      create: () => poolCard(t),
+    })) : [{ key: "empty", signature: "empty",
+      create: () => el("div", { class: "empty" }, "全部安排完了", el("br"), "也可以在下方添加空白时间块") }]);
   }
 
   /* ── 中：时间轴 ── */
@@ -145,13 +162,15 @@ export function renderTimeblock(container) {
      后者是这次顺手补上的同一类漏算。 */
   const viewScale = () => zoom.get() * (Number(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale")) || 1);
   const minFromY = (y, rect) => Math.round(((y - rect.top) / viewScale() - 10) / PX_PER_MIN / 15) * 15 + DAY_START;
+  // 与 minFromY 互逆：小时行从 .tl-canvas 的 10px 上内边距开始。
+  const topFromMin = (min) => (min - DAY_START) * PX_PER_MIN + 10;
 
   function showHint(ev, durMin) {
     const rect = canvas.getBoundingClientRect();
     if (ev.clientY < rect.top - 30 || ev.clientY > rect.bottom + 30) { hint.style.display = "none"; return; }
     const min = minFromY(ev.clientY, rect);
     hint.style.display = "";
-    hint.style.top = `${(min - DAY_START) * PX_PER_MIN + 10}px`;
+    hint.style.top = `${topFromMin(min)}px`;
     hint.dataset.label = `${S.hhmmOf(min)} – ${S.hhmmOf(min + durMin)}`;
     clearTimeout(hintTimer);
     hintTimer = setTimeout(hideHint, 2500);
@@ -232,7 +251,7 @@ export function renderTimeblock(container) {
   }
 
   function blockEl(b) {
-    const top = (S.mmOf(b.start) - DAY_START) * PX_PER_MIN;
+    const top = topFromMin(S.mmOf(b.start));
     const h = Math.max(22, b.durMin * PX_PER_MIN - 3);
     const node = el("div", {
       class: `block cat-block-${b.cat}${b.durMin <= 25 ? " tiny" : ""}`,
@@ -301,41 +320,44 @@ export function renderTimeblock(container) {
     ]);
   }
 
-  function renderCanvas() {
+  const reconcileCanvas = createKeyedNodes(canvas);
+  function renderCanvas(dayBlocks, total) {
     // 自动排程和已有凌晨安排都必须落在可见范围，按整点扩展时间轴。
     let earliest = Math.min(420, S.mmOf(getTaskPreferences(S.getState().settings).autoScheduleStart));
-    for (const block of S.blocksOf(curDate)) {
+    for (const block of dayBlocks) {
       const start = S.mmOf(block.start);
       if (Number.isFinite(start) && start >= 0) earliest = Math.min(earliest, start);
     }
     DAY_START = Math.floor(earliest / 60) * 60;
     hideHint();
-    canvas.replaceChildren(hint);
+    const rows = [{ key: "hint", signature: "hint", create: () => hint }];
     for (let m = DAY_START; m <= DAY_END; m += 60) {
-      const row = el("div", { class: "hour-row" }, el("span", { class: "h" }, m === 1440 ? "24:00" : S.hhmmOf(m)));
-      canvas.append(row);
+      rows.push({ key: m, signature: m, create: () =>
+        el("div", { class: "hour-row" }, el("span", { class: "h" }, m === 1440 ? "24:00" : S.hhmmOf(m))) });
     }
-    for (const b of S.blocksOf(curDate)) canvas.append(blockEl(b));
+    for (const b of dayBlocks) rows.push({
+      key: b, signature: JSON.stringify([DAY_START, b.id, b.start, b.durMin, b.title, b.cat, catLabelOf(b)]),
+      create: () => blockEl(b),
+    });
     // 现在指示线
     if (curDate === S.todayStr()) {
       const now = new Date();
       const min = now.getHours() * 60 + now.getMinutes();
       if (min >= DAY_START && min <= DAY_END) {
-        canvas.append(el("div", { class: "now-line", style: `top:${(min - DAY_START) * PX_PER_MIN + 10}px` },
-          el("span", { class: "t" }, `现在 ${S.hhmmOf(min)}`)));
+        rows.push({ key: "now", signature: `${DAY_START}:${min}`, create: () =>
+          el("div", { class: "now-line", style: `top:${topFromMin(min)}px` },
+            el("span", { class: "t" }, `现在 ${S.hhmmOf(min)}`)) });
       }
     }
-    const [y, m, d] = curDate.split("-").map(Number);
+    reconcileCanvas(rows);
+    const [, m, d] = curDate.split("-").map(Number);
     dateLabel.textContent = `${m}月${d}日 · 周${S.weekdayCN(curDate)}${curDate === S.todayStr() ? " · 今天" : ""}`;
-    const total = S.blocksOf(curDate).reduce((a, b) => a + b.durMin, 0);
-    sumLabel.innerHTML = `已排 <b>${S.durLabel(total)}</b> · ${S.blocksOf(curDate).length} 个时间块`;
+    sumLabel.innerHTML = `已排 <b>${S.durLabel(total)}</b> · ${dayBlocks.length} 个时间块`;
   }
 
   /* ── 右：概览 ── */
   const aside = el("div", { class: "tb-aside" });
-  function renderAside() {
-    const blocks = S.blocksOf(curDate);
-    const total = blocks.reduce((a, b) => a + b.durMin, 0);
+  function renderAside(blocks, total) {
     const awake = DAY_END - DAY_START;
     const byCat = {};
     for (const b of blocks) byCat[b.cat] = (byCat[b.cat] || 0) + b.durMin;
@@ -352,7 +374,7 @@ export function renderTimeblock(container) {
     const rh = el("div", { class: "rhythm" });
     for (let i = -6; i <= 0; i++) {
       const d = S.addDays(curDate, i);
-      const v = S.blocksOf(d).reduce((a, b) => a + b.durMin, 0);
+      const v = i === 0 ? total : S.blocksOf(d).reduce((a, b) => a + b.durMin, 0);
       // v0.249.0：当天高亮改成类名（颜色由 ui-accents.css 走主题变量，原来写死的浅色在深色下是奶白条）；
       // 「cur」= 时间块正在看的那天，「today」= 真正的今天（两者不一定是同一根）。
       const rcls = `r${i === 0 ? " cur" : ""}${d === S.todayStr() ? " today" : ""}`;
@@ -391,7 +413,13 @@ export function renderTimeblock(container) {
     const day = viewMode === "day";
     wrap.style.display = day ? "flex" : "none";
     altHost.style.display = day ? "none" : "block";
-    if (day) { renderPool(); renderCanvas(); renderAside(); }
+    if (day) {
+      const dayBlocks = S.blocksOf(curDate);
+      const total = dayBlocks.reduce((a, b) => a + b.durMin, 0);
+      renderPool(dayBlocks);
+      renderCanvas(dayBlocks, total);
+      renderAside(dayBlocks, total);
+    }
     else renderTimeView(altHost, viewMode, curDate, zoom);
   }
   function renderAll() { syncView(); }

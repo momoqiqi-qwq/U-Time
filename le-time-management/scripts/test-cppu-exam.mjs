@@ -38,7 +38,7 @@ assert.match(source, /code:\s*"KS",\s*type:\s*"=",\s*value:\s*plan\.id/, "必须
 assert.match(source, /code:\s*"XNXQ",\s*type:\s*"=",\s*value:\s*plan\.term/, "必须按学期（XNXQ）筛任务");
 
 // 三处接线：取数分支、缓存存取、视图 + 侧栏入口。少一处就是「点进去一片空白还不报错」
-assert.match(source, /if \(key === "exam"\) jwState\.data\.exam = await jeLoadExam\(\);/, "jwEnsureKeys 必须认 exam");
+assert.match(source, /const \{ data, loading, at, error \} = jwState;[\s\S]*?if \(key === "exam"\) data\.exam = await jeLoadExam\(\);/, "考试结果必须写回发起请求时的教务数据");
 assert.match(source, /if \(!force && key === "exam" && jwState\.data\.exam\?\.plans\?\.length\) continue;/, "有缓存的考试不该每次进页面重拉");
 assert.match(source, /keep\.exam = jwState\.data\.exam/, "考试必须落缓存（它是对象，上面那个数组循环收不进去）");
 assert.match(source, /jwState\.data\.exam === null && c\.keep\?\.exam[\s\S]{0,160}jwState\.data\.exam = c\.keep\.exam/, "考试必须从缓存恢复");

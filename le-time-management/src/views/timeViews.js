@@ -1,5 +1,6 @@
 import * as S from "../store.js";
 import { bottomInsetPx, el } from "../ui.js";
+import { insertRanked } from "../limitedList.js";
 
 const VIEW_META = [
   ["day", "日时间轴", "当前可拖拽编辑的日程"],
@@ -116,7 +117,7 @@ export function createTimeViewSwitcher({ current = "day", onChange }) {
 export function renderTimeView(host, mode, anchorDate, zoom) {
   host.replaceChildren();
   host.dataset.view = mode;
-  const data = collectTimelineData(anchorDate);
+  const data = collectTimelineData(S.getState(), mode);
   const view = mode === "wakeup" ? wakeupView(data, anchorDate)
     : mode === "milestone" ? milestoneView(data)
     : mode === "chronicle" ? chronicleView(data)
@@ -136,17 +137,24 @@ function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
 function shortDate(s) { return String(s || "").slice(5).replace("-", "/"); }
 function safeDateFromCreated(ts) { const d = new Date(Number(ts) || Date.now()); return Number.isNaN(d.getTime()) ? S.todayStr() : dateKey(d); }
 
-function collectTimelineData(anchorDate) {
-  const st = S.getState();
-  const tasks = (st.tasks || []).filter(t => !t.done);
-  const blocks = st.blocks || [];
-  const events = [];
-  for (const b of blocks) events.push({ id: b.id, date: b.date, title: b.title, subtitle: `${b.start} · ${S.durLabel(b.durMin)}`, cat: b.cat || "work", kind: "时间块" });
-  for (const t of tasks) if (t.due) events.push({ id: t.id, date: t.due.slice(0, 10), title: t.title, subtitle: t.project || (t.tags || []).join(" · ") || "任务截止", cat: taskCat(t), kind: "截止" });
-  events.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+// 课时格 / 阶段甘特只读排程，年度甘特只读项目，另外三个视图只展示最早的一页事件。
+export function collectTimelineData(state, mode) {
+  const blocks = state.blocks || [];
+  if (mode === "gantt") return { projects: collectProjects(state.tasks || [], blocks) };
+  const limit = mode === "milestone" ? 12 : mode === "cards" ? 16 : mode === "chronicle" ? 30 : 0;
+  if (!limit) return { blocks };
+  const tasks = state.tasks || [];
+  const first = [];
+  const compare = (a, b) => a.date.localeCompare(b.date) || a.item.title.localeCompare(b.item.title);
+  for (const b of blocks) insertRanked(first, { date: b.date, item: b, deadline: false }, limit, compare);
+  for (const t of tasks) if (!t.done && t.due) insertRanked(first, { date: t.due.slice(0, 10), item: t, deadline: true }, limit, compare);
+  return { events: first.map(({ date, item, deadline }) => deadline
+    ? { id: item.id, date, title: item.title, subtitle: item.project || (item.tags || []).join(" · ") || "任务截止", cat: taskCat(item), kind: "截止" }
+    : { id: item.id, date, title: item.title, subtitle: `${item.start} · ${S.durLabel(item.durMin)}`, cat: item.cat || "work", kind: "时间块" }) };
+}
 
+function collectProjects(tasks, blocks) {
   const projectMap = new Map();
-  // 甘特只需要日期边界；保留全部日期再逐任务复制排序会浪费内存，重复 ID 还会反复排序同一组。
   const blockRangeByTask = new Map();
   for (const b of blocks) {
     const date = b.date;
@@ -158,6 +166,7 @@ function collectTimelineData(anchorDate) {
     }
   }
   for (const t of tasks) {
+    if (t.done) continue;
     const key = t.project || (t.tags && t.tags[0]) || "未分类任务";
     const range = blockRangeByTask.get(t.id);
     const start = range?.start || safeDateFromCreated(t.createdAt);
@@ -166,9 +175,8 @@ function collectTimelineData(anchorDate) {
     if (!projectMap.has(key)) projectMap.set(key, []);
     projectMap.get(key).push(row);
   }
-  return { events, projects: [...projectMap.entries()], blocks, anchorDate };
+  return [...projectMap.entries()];
 }
-
 function taskCat(t) {
   const tag = (t.tags || [])[0] || "";
   return ({ 论文: "work", 工作: "work", 学习: "study", 读书: "study", 运动: "sport", 健身: "sport", 跑步: "sport", 生活: "life", 休息: "rest" })[tag] || "work";
@@ -426,7 +434,7 @@ function milestoneView(data) {
   const root = el("section", { class: "tv-panel milestone-view" });
   root.append(head("里程碑时间轴", "参考箭头阶段图：按日期排序展示近期关键任务与时间块。"));
   if (!data.events.length) { root.append(empty()); return root; }
-  const list = data.events.slice(0, 12);
+  const list = data.events;
   const track = el("div", { class: "milestone-track" });
   for (let start = 0; start < list.length; start += MS_COLS) {
     const slice = list.slice(start, start + MS_COLS);
@@ -470,7 +478,7 @@ function chronicleView(data) {
   const root = el("section", { class: "tv-panel chronicle-view" });
   root.append(head("横向时间轴", "参考机器人发展史年表：适合信息密度高、事件多的长期回顾。"));
   if (!data.events.length) { root.append(empty()); return root; }
-  const events = data.events.slice(0, 30);
+  const events = data.events;
   const total = Math.max(1, dayDiff(events[0].date, events.at(-1).date));
   // 「相隔太久」要同时满足绝对下限与相对占比：只看占比，短跨度里相邻两个月
   // 的间隔也会被切得粉碎；只看天数，十年跨度里半年的空档在轴上只占 5%，切了反而丢信息。
@@ -607,7 +615,7 @@ function cardTimelineView(data) {
   const lane = el("div", { class: "card-timeline" });
   // 缩放层（v0.71.0）：zoom 只乘内容，轨道宽度另按系数算（见 styles.css .card-timeline 的推导）
   const zoomLayer = el("div", { class: "ct-zoom" });
-  data.events.slice(0, 16).forEach((e, i) => {
+  data.events.forEach((e, i) => {
     const side = i % 2 ? "right" : "left";
     zoomLayer.append(el("article", { class: `ct-item ${side}`, style: `--ct:${catTone(e).c}` },
       el("div", { class: "ct-card" },
@@ -630,7 +638,11 @@ function cardTimelineView(data) {
 function ganttView(data) {
   const root = el("section", { class: "tv-panel gantt-view" });
   root.append(head("年度甘特图", "参考年度工作规划：按任务起止日期映射到月份，窄屏按月分组折叠。"));
-  const rows = data.projects.flatMap(([group, list]) => list.map(x => ({ ...x, group }))).slice(0, 18);
+  const rows = [];
+  for (const [, list] of data.projects) {
+    rows.push(...list.slice(0, 18 - rows.length));
+    if (rows.length === 18) break;
+  }
   if (!rows.length) { root.append(empty("暂无可生成甘特图的任务")); return root; }
   const years = rows.flatMap(r => [parseDate(r.start).getFullYear(), parseDate(r.end).getFullYear()]);
   const year = years.sort((a, b) => a - b)[Math.floor(years.length / 2)] || new Date().getFullYear();

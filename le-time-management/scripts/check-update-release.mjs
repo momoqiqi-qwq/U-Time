@@ -14,6 +14,9 @@ import path from "node:path";
 
 const API = "https://api.github.com/repos/momoqiqi-qwq/U-Time/releases/latest";
 const FULL_DOWNLOAD = process.argv.includes("--download");
+// 受限网络无法访问 CRL 时，Windows Schannel 会在 GitHub 下载前失败。
+// 默认仍保持证书吊销检查；仅在已确认网络环境可信时显式开启该兼容开关。
+const CURL_TLS_ARGS = process.env.UTIME_CURL_NO_REVOKE === "1" ? ["--ssl-no-revoke"] : [];
 const controller = new AbortController();
 const timeout = setTimeout(() => controller.abort(), 60_000);
 
@@ -33,6 +36,7 @@ async function fetchWithRetry(url, options, label) {
 function probeDownload(url, label) {
   const probe = spawnSync("curl", [
     "-sS", "-I", "-L", "--max-redirs", "5",
+    ...CURL_TLS_ARGS,
     "--connect-timeout", "10", "--max-time", "30",
     "-H", "User-Agent: U-Time-update-healthcheck",
     url,
@@ -52,6 +56,7 @@ function downloadAndHash(url, expectedSize, expectedDigest, label) {
   try {
     const result = spawnSync("curl", [
       "-sS", "-L", "--fail", "--max-redirs", "5",
+      ...CURL_TLS_ARGS,
       "--connect-timeout", "10", "--max-time", "120",
       "-H", "User-Agent: U-Time-update-healthcheck",
       "-o", file, url,

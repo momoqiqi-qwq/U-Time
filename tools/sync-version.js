@@ -28,6 +28,12 @@ function syncJson(file, label) {
 
 syncJson(path.join(DESKTOP, "tauri.conf.json"), "tauri.conf.json");
 
+// gen/android 里的 tauri.conf.json 是 `tauri android init` 拷过去的一次性副本，CLI 之后不再刷新，
+// 而 Android 运行时读的正是它（窗口与 plugins 配置）。不同步的话每次升版本 `sync-android-native --check`
+// 都会红一条，构建脚本还得再补跑一次同步；这里跟着版本号一起写掉。
+const androidConf = path.join(DESKTOP, "gen", "android", "app", "src", "main", "assets", "tauri.conf.json");
+if (fs.existsSync(androidConf)) syncJson(androidConf, "android assets/tauri.conf.json");
+
 const cargo = path.join(DESKTOP, "Cargo.toml");
 const cargoText = fs.readFileSync(cargo, "utf8");
 const cargoVersion = cargoText.match(/^version\s*=\s*"([^"]+)"/m)?.[1];

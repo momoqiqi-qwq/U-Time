@@ -52,4 +52,40 @@ release(); await latest;
 assert.equal(p.getStatus().phase, "saved");
 assert.equal(writes.at(-1).title, "changed during write");
 assert.ok(phases.includes("error") && phases.includes("saving"));
+
+// 模拟磁盘忙时多次主动保存：写入中的快照保持隔离，后面的请求共享最新一笔。
+const started = Promise.withResolvers(), slow = Promise.withResolvers();
+const versions = [];
+let version = 1;
+const serial = createPersistence({
+  snapshot: () => ({ version }),
+  write: async data => {
+    versions.push(data.version);
+    if (data.version === 1) { started.resolve(); await slow.promise; }
+  },
+});
+const first = serial.flush();
+await started.promise;
+const waiting = [];
+for (let i = 2; i <= 20; i++) {
+  version = i;
+  waiting.push(serial.flush());
+}
+assert.deepEqual(versions, [1]);
+slow.resolve();
+await Promise.all([first, ...waiting]);
+assert.deepEqual(versions, [1, 20], "排队保存只写最后的状态");
+assert.equal(serial.getStatus().phase, "saved");
+version = 21;
+await serial.flush();
+assert.deepEqual(versions, [1, 20, 21], "没有 schedule 的主动保存仍生效");
+const stale = serial.flush();
+serial.reset();
+version = 22;
+await assert.rejects(stale, /取消/);
+assert.equal(serial.getStatus().phase, "saved", "旧请求不能污染重载后的保存状态");
+assert.deepEqual(versions, [1, 20, 21], "旧请求不能写入重载后的数据");
+const broken = createPersistence({ snapshot: () => ({}), write: () => { throw Error("offline"); } });
+const results = await Promise.allSettled([broken.flush(), broken.flush()]);
+assert.ok(results.every(r => r.status === "rejected" && r.reason.message === "offline"), "共用回执不吞掉写入失败");
 console.log("PASS: 读取失败保护、旧键迁移、原始副本、保存失败重试、串行快照与回执状态");

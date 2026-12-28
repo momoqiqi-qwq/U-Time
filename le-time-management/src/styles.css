@@ -599,7 +599,7 @@ body.rail-resizing iframe { pointer-events: none !important; }
 .q .qh { display: flex; align-items: center; gap: 9px; margin-bottom: 3px; }
 .q .qh .sq { width: 10px; height: 10px; border-radius: 3px; }
 .q .qh b { font-size: calc(14.5px * var(--ui-text-scale)); }
-.q .qh .cnt { margin-left: auto; font-size: calc(11px * var(--ui-text-scale)); background: rgba(255,255,255,.72); border-radius: 12px; padding: 2px 9px; color: var(--ink-2); }
+.q .qh .cnt { margin-left: auto; font-size: calc(11px * var(--ui-text-scale)); background: var(--panel); border-radius: 12px; padding: 2px 9px; color: var(--ink-2); }
 .q .tip { font-size: calc(11px * var(--ui-text-scale)); color: color-mix(in srgb, var(--ink-2) 62%, var(--ink)); margin-bottom: 10px; } /* v0.54.1 象限底色加深后 --ink-2 直压只有 ~2.4:1，向 --ink 拉一档（深色模式两个变量都是亮色，同样受益） */
 .q .tks { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; min-height: 0; padding-right: 2px; }
 .q1 { background: var(--q1-bg); } .q1 .sq { background: var(--q1); } .q1 .rn { color: var(--q1); }
@@ -1206,7 +1206,7 @@ button, .nav { touch-action: manipulation; }
     position: fixed; z-index: 55;
     left: calc(var(--nav-float, 10px) / var(--ui-scale, 1));
     right: calc(var(--nav-float, 10px) / var(--ui-scale, 1));
-    bottom: calc((var(--nav-float, 10px) + var(--sab, env(safe-area-inset-bottom, 0px))) / var(--ui-scale, 1));
+    bottom: calc((var(--nav-float, 10px) + var(--sab, env(safe-area-inset-bottom, 0px)) - var(--kb, 0px)) / var(--ui-scale, 1));
     /* width 必须显式 auto：基础 .rail 那条带着桌面的 width: var(--rail-w)（212px），
        旧写法靠 width:100% 压住它，改左右定宽后如果不清零，底栏就只有 212px 宽、
        右边空一大截（探针实测 gapRight 176）。 */
@@ -1535,7 +1535,13 @@ button, .nav { touch-action: manipulation; }
 
 @media (max-width: 520px) {
   .topbar .pill { display: none; }
-  .quad-head .motto { display: none; }
+  .quad-head .motto, .quad-head .sp, .q .rn { display: none; }
+  .quad-head { gap: 6px; }
+  .quad-head .task-filters { flex: 1 1 auto; }
+  .quad-head .chip, .q .addq { min-height: max(44px, calc(44px / var(--ui-scale, 1))); }
+  .quad-head .task-filters .chip { flex: 1 1 auto; padding: 6px; }
+  .quad-head .clear-done { margin-left: auto; }
+  .q .qh .cnt { flex: none; }
   .tl-head { padding: 12px 14px; gap: 8px; }
   .tl-head .sum { display: none; }
   .tl-canvas { padding-right: 12px; }
@@ -1546,7 +1552,11 @@ button, .nav { touch-action: manipulation; }
 }
 
 .task-search { margin: 0 0 14px; width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; }
-.chip[aria-pressed="true"] { outline: 2px solid var(--deep); outline-offset: -2px; }
+.task-filters { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; gap: 4px; }
+:root .quad-head .task-filters .chip { position: relative; z-index: 1; background: transparent; }
+.task-filters .selection-glow { border-radius: 8px; background: color-mix(in srgb, var(--deep) 12%, var(--panel)); border: 1px solid var(--deep); }
+.task-filters .chip[aria-pressed="true"] { color: var(--deep); border-color: transparent; }
+.rail button:focus-visible, .task-filters .chip:focus-visible { outline: 2px solid var(--deep); outline-offset: -2px; }
 .addform { flex-wrap: wrap; }
 .addform input { min-width: 100px; flex: 1; }
 .tl-addbar { display: flex; gap: 8px; }
@@ -2100,6 +2110,7 @@ button.about-list-row:hover { background:color-mix(in srgb,var(--deep) 5%,transp
    把象限网格压扁），留白也挪到容器上（输入框自己的 margin 归零，否则图标与框错位）。 */
 .quad-wrap > .search-field{flex:none;margin:0 0 14px}
 .search-field > .task-search{margin:0;width:100%}
+.task-search-empty{color:var(--ink-2);font-size:calc(13px * var(--ui-text-scale));line-height:1.55;margin:-10px 0 0}
 /* 插件中心的搜索开关（窄屏折成的图标）：字形由「⌕」换成同一颗放大镜 SVG。 */
 .market-search-glyph{display:inline-flex;width:16px;height:16px}
 .market-search-glyph svg{width:100%;height:100%;display:block}

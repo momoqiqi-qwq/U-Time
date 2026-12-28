@@ -30,8 +30,12 @@ const row = A.getLogs().find((l) => l.rule === "deadline-auto-schedule");
 assert.ok(row?.before, "排程日志带撤销快照");
 assert.deepEqual(row.before.blocks.map((b) => b.id), ["keep"], "快照是排程之前的时间块");
 assert.notEqual(row.before.blocks[0], S.getState().blocks.find((b) => b.id === "keep"), "快照是深拷贝，不与当前数据共享对象");
+assert.ok(S.blocksOf(placed[0].date).some(b => b.taskId === "due"));
 await A.undoLog(row.id);
 assert.deepEqual(S.getState().blocks.map((b) => b.id), ["keep"], "撤销后只剩原有安排");
+assert.deepEqual(S.blocksOf(placed[0].date), [], "撤销后应清除已查看日期的缓存");
+S.updateTask("due", { title: "撤销后另改" });
+assert.equal(row.before.tasks[0].title, "交报告", "撤销后编辑不污染历史快照");
 
 // 3) 排不进去（当天全满）时不产生日志
 const before = A.getLogs().length;

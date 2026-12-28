@@ -1,0 +1,200 @@
+/* Android 用同一套外壳处理竖屏、横屏、分屏与平板。原生尺寸是缩放前的 CSS px。 */
+:root.android {
+  --edge-top: calc(var(--sat, env(safe-area-inset-top, 0px)) / var(--ui-scale, 1));
+  --edge-bottom: calc(var(--sab, env(safe-area-inset-bottom, 0px)) / var(--ui-scale, 1));
+  --edge-left: calc(var(--sal, env(safe-area-inset-left, 0px)) / var(--ui-scale, 1));
+  --edge-right: calc(var(--sar, env(safe-area-inset-right, 0px)) / var(--ui-scale, 1));
+  --dock-space: calc(var(--android-dock-clearance, 90px) / var(--ui-scale, 1));
+  --page-gap: clamp(8px, calc(var(--ui-vw, 100vw) * .035), 16px);
+  --tap: max(40px, calc(44px / var(--ui-scale, 1)));
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.android .app.android-runtime { flex-direction: column; gap: 0; padding: 0; }
+.android .android-runtime :is(.rail-resizer, .topbar, .brand, .plug-list),
+.android .android-runtime .rail-bottom::before { display: none; }
+.android .app.android-runtime .main {
+  flex: 1 1 0; min-height: 0; min-width: 0; border: 0; border-radius: 0;
+  box-shadow: none; backdrop-filter: none;
+}
+/* 让滚动区域本身停在系统栏和底栏之间。内容滚到底也不进入手势区。 */
+.android .app.android-runtime .main > .view {
+  --safe-top-anchor: 0px;
+  min-width: 0; margin-block: var(--edge-top) var(--dock-space); padding-block: 0;
+  overscroll-behavior-y: contain;
+}
+.android .app.android-runtime.rail-hidden .main > .view { padding-block: 0; }
+.android .app.android-runtime.rail-hidden .plugview { padding: 0; }
+.android .android-runtime .view > :is(.plugview, .market, .quad-wrap) {
+  min-width: 0; max-width: 100%; padding: var(--page-gap);
+}
+.android .android-runtime .plugview { overflow-wrap: anywhere; }
+.android :is(.view, .plugview, .settings-modal-body) { scrollbar-width: none; }
+.android :is(.view, .plugview, .settings-modal-body)::-webkit-scrollbar { display: none; }
+.android .android-runtime .plugview :is(.screen-head, .sg .schedule-top) { top: 0; }
+.android .android-runtime .quad-wrap { height: auto; min-height: 100%; }
+.android .android-runtime .quad-grid { flex: none; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); grid-template-rows: none; grid-auto-rows: max-content; }
+.android .android-runtime .q, .android-runtime .q .tks { min-width: 0; max-height: none; overflow: visible; }
+.android .android-runtime .q .tks { flex: none; }
+.android .android-runtime .q .rn { display: none; }
+.android .android-runtime .quad-head .chip, .android .android-runtime .q .addq { min-height: var(--tap); }
+.android .android-runtime .quad-head .clear-done:disabled { display: none; }
+.android .android-runtime .quad-head .chip { max-width: 100%; }
+
+/* 底栏的位置按可用区域居中。优先保证每个按钮的触控宽度，然后才应用自定义宽度。 */
+.android .app.android-runtime .rail {
+  --float-gap: calc(var(--nav-float, 10px) / var(--ui-scale, 1));
+  --available: calc(var(--ui-vw, 100vw) - var(--edge-left) - var(--edge-right) - 2 * var(--float-gap));
+  --dock-width: min(var(--available), max(calc(288px / var(--ui-scale, 1)), calc(var(--available) * var(--nav-width, 1))));
+  --dock-icon: clamp(calc(19px / var(--ui-scale, 1)), var(--nav-ic, 22px), calc(26px / var(--ui-scale, 1)));
+  position: fixed; z-index: 55; flex-direction: row; align-items: stretch; gap: 0;
+  width: var(--dock-width); max-width: none; height: auto;
+  left: calc(var(--edge-left) + var(--float-gap) + (var(--available) - var(--dock-width)) / 2); right: auto;
+  bottom: calc(var(--float-gap) + var(--edge-bottom) - var(--kb, 0px) / var(--ui-scale, 1));
+  padding: 4px; transform: translateZ(0); color: var(--ink-2);
+}
+.android[data-nav-dock="docked"] .app.android-runtime .rail { --float-gap: 0px; border-radius: 0; }
+.android .android-runtime .rail :is(.nav, .rail-bottom.rail-dock) { display: contents; }
+.android .android-runtime .rail :is(.nav > button, .rail-dock > button, .mobile-back.show) {
+  position: relative; inset: auto; flex: 1 1 0; min-width: 0; width: auto; height: auto;
+  min-height: clamp(calc(44px / var(--ui-scale, 1)), var(--nav-btn-h, 46px), calc(60px / var(--ui-scale, 1)));
+  flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 3px 1px; margin: 0; border: 0; border-radius: 12px; box-shadow: none;
+  background: transparent; color: var(--ink-2); line-height: 1.15; touch-action: manipulation;
+}
+.android .android-runtime .rail .mobile-back.show { display: flex; backdrop-filter: none; z-index: 1; opacity: 1; pointer-events: auto; }
+.android[data-fab-swap="on"] .android-runtime .rail .mobile-back { order: 1; }
+.android .app.android-settings-dock .rail .mobile-back.show { display: none; }
+.android .android-runtime .rail .rail-dock-btn[hidden] { display: none; }
+.android .android-runtime .rail button :is(.lb, .rail-dock-label) {
+  display: block; max-width: 100%; white-space: nowrap; color: inherit;
+  font-size: clamp(calc(10px / var(--ui-scale, 1)), calc(11px * var(--ui-text-scale)), calc(15px / var(--ui-scale, 1)));
+}
+.android .android-runtime .rail button .ic {
+  display: grid; place-items: center; width: var(--dock-icon) !important; height: var(--dock-icon) !important;
+  color: inherit; background: none; box-shadow: none; transform: none;
+}
+.android .android-runtime .rail .ic :is(.app-outline-icon, .fa-ic) {
+  display: block; width: 88%; height: 88%; fill: currentColor;
+}
+.android .android-runtime .rail .nav .icons8-app-icon { display: none; }
+.android .android-runtime .rail .mobile-back:not(.show) { display: none; }
+.android .android-runtime .rail button.on { color: var(--deep); font-weight: 650; }
+.android .android-runtime .rail .nav-glow { border-radius: 12px; background: color-mix(in srgb, var(--deep) 12%, transparent); }
+.android body.wait-mask-open .app.android-runtime .rail { z-index: 2501; }
+.android .app.android-settings-dock { position: fixed; inset: 0; z-index: 1902; pointer-events: none; }
+.android .app.android-settings-dock .rail { pointer-events: auto; }
+@media (min-width: 901px) {
+  .android .app.android-runtime .rail { border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .android .app.android-runtime .rail { --float-gap: calc(4px / var(--ui-scale, 1)); padding-block: 2px; }
+  .android .android-runtime .rail :is(.nav > button, .rail-dock > button, .mobile-back.show) {
+    flex-direction: row; gap: 6px; min-height: calc(44px / var(--ui-scale, 1));
+  }
+}
+
+/* 插件入口始终跨满卡片，列数取决于可用宽度和用户字号。 */
+.android .market-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 10px; align-items: start; }
+.android .market-grid .market-manage-card {
+  height: auto; min-height: 0; padding: 10px 12px; gap: 8px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+}
+.android .market-grid .market-manage-card.has-views { grid-column: 1 / -1; min-height: 0; }
+.android .market-manage-card .market-card-head { grid-area: 1 / 1; min-width: 0; gap: 8px; overflow-wrap: anywhere; }
+.android .market-manage-card .market-card-actions { grid-area: 1 / 2; margin: 0; align-self: center; }
+.android .market-card-more { display: inline-flex; width: 36px; height: var(--tap); }
+.android .market-manage-card :is(.market-card-meta, .market-card-desc, .market-switch-text) { display: none; }
+.android .market-grid .market-view-links {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(124px * var(--ui-text-scale))), 1fr));
+  margin: 0; gap: 6px;
+}
+.android .market-view-links .btn {
+  min-width: 0; min-height: var(--tap); height: auto; padding: 8px; gap: 6px; border-radius: 10px;
+  white-space: normal; font-size: calc(12px * var(--ui-text-scale)); overflow-wrap: anywhere;
+}
+.android .market-view-links .fa-ic { width: 16px; height: 16px; }
+.android .market :is(.market-search-toggle, .market-filter, .market-search) { min-height: var(--tap); }
+.android .market .market-filters { gap: 6px; margin-bottom: 6px; }
+
+/* 设置使用已有的目录和独立子页，避免桌面主题或保存的侧栏偏好挤掉内容。 */
+.android .settings-modal-mask.android-settings-mask { background: var(--bg); backdrop-filter: none; }
+.android .settings-modal.android-settings-modal {
+  inset: 0 0 var(--dock-space); max-width: none; border: 0; border-radius: 0; box-shadow: none;
+  padding: var(--edge-top) var(--edge-right) 0 var(--edge-left);
+}
+.android .android-settings-modal .settings-modal-head {
+  padding: 6px var(--page-gap); gap: 8px; min-height: 0; flex-wrap: nowrap;
+}
+.android .android-settings-modal .settings-modal-head > * { margin: 0; min-width: 0; }
+.android .android-settings-modal .settings-modal-head h2 { font-size: calc(16px * var(--ui-text-scale)); overflow-wrap: anywhere; }
+.android .android-settings-modal .settings-modal-head .desc { display: none; }
+.android .android-settings-modal .settings-modal-head .btn { height: auto; min-height: var(--tap); padding-inline: 8px; flex: none; white-space: nowrap; }
+.android .android-settings-modal .settings-page-back { min-width: var(--tap); }
+.android .android-settings-modal .settings-page-back .fa-ic { width: 18px; height: 18px; fill: currentColor; }
+.android .android-settings-modal .settings-modal-body { padding-bottom: 0; }
+.android .android-settings-modal .settings-modal-body .set-wrap { padding: var(--page-gap); overflow-wrap: anywhere; }
+.android .android-settings-modal .settings-layout.settings-pages { display: block; }
+.android .android-settings-modal .settings-pages .settings-sidebar { position: static; }
+.android .android-settings-modal .settings-pages .settings-catalog { display: none; }
+.android .android-settings-modal .settings-pages .settings-acc-head:not([hidden]) { display: flex; }
+.android .android-settings-modal .settings-pages .settings-acc + .settings-acc { margin-top: 8px; }
+.android .android-settings-modal .settings-content { margin-top: 8px; }
+.android .settings-pages .settings-acc-copy { min-width: 0; }
+.android .settings-pages .settings-acc-copy small { font-size: calc(11px * var(--ui-text-scale)); line-height: 1.45; }
+.android .settings-pages .settings-section :is(.setting-row, .pref-choice, .row) { min-width: 0; flex-wrap: wrap; }
+.android .settings-pages .settings-section :is(.setting-copy, .pref-choice, .pref-range, select, input:not(.switch)) { min-width: 0; max-width: 100%; }
+.android .settings-pages .settings-section .pref-choice-btn { height: auto; min-height: 38px; white-space: normal; }
+
+.android .drawer-mask:has(+ .drawer) { z-index: 70; }
+.android .drawer {
+  z-index: 71; width: min(480px, var(--ui-vw, 100vw)); max-width: 100%;
+  padding: var(--edge-top) var(--edge-right) 0 var(--edge-left);
+}
+.android .drawer .dfoot { padding: 10px var(--page-gap) calc(10px + var(--edge-bottom)); }
+.android .drawer .dbody { min-height: 0; }
+.android .drawer .dbody > * { flex-shrink: 0; min-width: 0; max-width: 100%; }
+.android body .app-dialog-mask {
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  padding: calc(var(--edge-top) + 12px) calc(var(--edge-right) + 12px) calc(var(--edge-bottom) + 12px) calc(var(--edge-left) + 12px);
+}
+.android .app-dialog-mask .app-dialog { max-width: 100%; max-height: 100%; min-width: 0; padding: 16px; overflow-wrap: anywhere; }
+.android .app-dialog-actions { flex-wrap: wrap; }
+.android .app-dialog-actions .app-dialog-btn { height: auto; min-height: var(--tap); padding: 8px 12px; }
+.android #toasts {
+  right: calc(var(--edge-right) + 10px); bottom: var(--dock-space);
+  max-width: calc(var(--ui-vw, 100vw) - var(--edge-left) - var(--edge-right) - 20px);
+  max-height: calc((var(--ui-vh, 100dvh) - var(--edge-top) - var(--dock-space)) * .4);
+  overflow-y: auto; scrollbar-width: none;
+}
+.android #toasts { pointer-events: none; }
+.android #toasts :is(button, .toast-clickable, [data-pin]) { pointer-events: auto; }
+.android #toasts .toast { max-width: 100%; flex: none; padding: 10px 12px; flex-wrap: wrap; gap: 6px 10px; overflow-wrap: anywhere; }
+.android #toasts .toast > span:first-child { min-width: 0; flex: 1 1 120px; }
+
+/* 插件自己注入的样式比宿主晚，使用页面类约束内容，而非裁掉溢出的操作。 */
+.android .plugview .plugin-filter-menu-panel { min-width: 0; max-width: 100%; padding: 12px; }
+.android .plugview .cx2-login .cx2-check { white-space: normal; max-width: 100%; }
+.android .plugview .cx2-login :is(.cx2-tabs, .cx2-actions) { flex-wrap: wrap; }
+.android .plugview .cx2-login .cx2-fields { grid-template-columns: minmax(0, 1fr); }
+.android .plugview .wp-card .wp-row { flex-wrap: wrap; }
+.android .plugview .wp-card .wp-row .wp-multi { flex: 1 1 100%; width: 100%; min-width: 0; }
+.android .plugview .wp-card .wp-row .wp-btn { height: auto; min-height: var(--tap); }
+.android .plugview .wc-toolbar { flex-wrap: wrap; }
+.android .plugview .wc-toolbar .wc-searchbox { flex: 1 1 150px; min-width: min(100%, 120px); }
+.android .plugview .wc-toolbar .wc-open-mode { max-width: 100%; }
+.android .plugview .ch-check { flex-wrap: wrap; }
+.android .plugview .ch-check .ch-datebtn { min-width: min(100%, 154px); white-space: normal; height: auto; }
+.android .plugview .pomodoro-timer-card > div { flex-wrap: wrap; }
+.android .plugview .pomodoro-time-text { font-size: min(calc(44px * var(--ui-text-scale)), calc(var(--ui-vw, 100vw) * .18)) !important; }
+.android .plugview .wp-ms-panel { width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); }
+.android .plugview .wp-card :is(.wp-btn, select, input, .wp-check) { max-width: 100%; white-space: normal; }
+.android .plugview .wp-provider { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+.android .plugview .guide-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)) !important; }
+.android .plugview .ecal-acts { max-width: 100%; flex-shrink: 1; }
+.android .plugview :is(.ecal-searchbox, .ecal-search, .ecal-cd) { min-width: 0; max-width: 100%; white-space: normal; }
+.android .plugview .ch-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.android .plugview .ch-grid > * { min-width: 0; }
+.android .plugview .pomodoro-timer-card > div:has(> svg[viewBox="0 0 220 220"]) { max-width: 100%; height: auto !important; aspect-ratio: 1; }
+.android .pomodoro-timer-card svg[viewBox="0 0 220 220"] { width: 100%; height: 100%; }
+.android .plugview .sg .week-title .sub-mini { white-space: normal; }

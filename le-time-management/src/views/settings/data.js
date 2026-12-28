@@ -26,7 +26,10 @@ export async function createDataCard({ settings, info, render }) {
       const cleanBlocks = blocks.filter(x => !blockIds.has(x.id)).map(x => ({ ...x, createdAt: x.createdAt || now, isNew: true }));
       const ok = window.confirm(`准备导入：任务 ${cleanTasks.length} 条，时间块 ${cleanBlocks.length} 条。\n\n将与现有数据合并，并已创建自动恢复点。是否继续？`);
       if (!ok) return;
-      st.tasks.push(...cleanTasks); st.blocks.push(...cleanBlocks); await S.saveNow();
+      if (cleanTasks.length) st.tasks = st.tasks.concat(cleanTasks);
+      if (cleanBlocks.length) st.blocks = st.blocks.concat(cleanBlocks);
+      S.touch();
+      await S.saveNow();
       toast(`已导入 ${cleanTasks.length} 个任务、${cleanBlocks.length} 个时间块`); render();
     };
     backupInput.addEventListener("change", async () => { const f = backupInput.files?.[0]; if (!f) return; try { const next = parseFullBackup(await f.text()); createAutoBackup("恢复完整备份前", info?.version || ""); if (!confirm(`此操作会替换当前全部数据。\n备份中包含 ${next.tasks.length} 个任务、${next.blocks.length} 个时间块。继续？`)) return; S.replaceAll(next); await S.saveNow(); toast("完整备份已恢复"); render(); } catch (e) { toast(`导入失败：${e.message}`); } finally { backupInput.value = ""; } });

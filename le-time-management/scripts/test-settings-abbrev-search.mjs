@@ -101,9 +101,13 @@ assert.match(settingsSrc, /while \(matched && matched\.tagName === "OPTION" && m
 assert.match(settingsSrc, /const landing = anchor\.getClientRects\?\.\(\)\.length \? anchor : \(root\.closest\?\.\("\.settings-section"\) \|\| root\)/,
   "命中的控件在当前状态下不渲染（.sync-daily 要配好网盘才展开）时要退回分区本身，否则滚动与高亮落在 0×0 的元素上");
 
-// 打分器本身的实现守卫：锚整行，避免「注释掉实现、把文本留在注释里」骗过断言。
-assert.ok(/^\s*if \(abbreviationSegments\(entry\.keywords\)\.includes\(q\)\) return SCORE\.KEYWORD_ABBR_EXACT;\s*$/m.test(matchSrc),
-  "关键词只收词段全等 —— 允许前缀的话「整体缩放 → ztsf」会到处误命中");
+// 连续输入和编辑关键词都必须按完整词段打分，不能把缓存里的旧词段或前缀当成命中。
+const mutable = { title: "面板", keywords: "整体缩放 主题" };
+assert.equal(scoreSearchEntry(mutable, "zt"), 640, "主题是完整词段");
+mutable.keywords = "整体缩放";
+assert.equal(scoreSearchEntry(mutable, "zt"), -1, "整体缩放不能按关键词前缀命中");
+assert.equal(scoreSearchEntry(mutable, "ztsf"), 640);
+assert.equal(scoreSearchEntry(mutable, "ts"), -1, "关键词中间的两个字也不能命中");
 assert.ok(/^\s*const SEGMENT_SPLIT = .*\/;?\s*$/m.test(matchSrc), "词段切分正则在，且不许被注释掉");
 
 /* ── ③ 索引结构不变量 ───────────────────────────────────────────────────── */

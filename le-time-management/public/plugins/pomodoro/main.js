@@ -448,7 +448,7 @@
     const syncScene = () => {
       const scene = SCENES.find((item) => item.id === sceneId) || SCENES[0];
       card.dataset.scene = scene.id;
-      card.style.backgroundImage = `linear-gradient(to bottom, rgba(18,16,30,.42) 0%, rgba(18,16,30,.52) 45%, var(--panel,#fff) 75%), url("/plugins/pomodoro/scenes-${scene.sheet}.png")`;
+      card.style.backgroundImage = `linear-gradient(to bottom, rgba(18,16,30,.42) 0%, rgba(18,16,30,.52) 45%, var(--panel,#fff) 75%), url("/plugins/pomodoro/scenes-${scene.sheet}.webp")`;
       card.style.backgroundPosition = `center, ${scene.position} center`;
       sceneRow.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.scene === scene.id)));
       card.dispatchEvent(new Event("pomodoro:scene-changed"));
@@ -459,7 +459,7 @@
       button.dataset.scene = scene.id;
       button.setAttribute("aria-label", scene.label);
       button.title = scene.label;
-      button.style.backgroundImage = `url("/plugins/pomodoro/scenes-${scene.sheet}.png")`;
+      button.style.backgroundImage = `url("/plugins/pomodoro/scenes-${scene.sheet}.webp")`;
       button.style.backgroundPosition = `${scene.position} center`;
       button.addEventListener("click", () => {
         sceneId = scene.id;

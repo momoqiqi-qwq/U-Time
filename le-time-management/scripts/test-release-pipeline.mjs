@@ -19,6 +19,13 @@ try {
   put("le-time-management/package.json", '{"version":"0.302.0"}');
   put("tools/sync-version.js", 'console.log("version check");');
   put("tools/sync-android-native.js", 'console.log("native check");');
+  put("tools/check-release-apk.mjs", `
+    import { appendFileSync, readFileSync } from "node:fs";
+    import assert from "node:assert/strict";
+    assert.equal(process.argv[2], "0.302.0");
+    assert.equal(readFileSync(process.argv[3], "utf8"), "apk");
+    appendFileSync(process.env.PIPELINE_LOG, "verify apk\\n");
+  `);
   put("mock-bin/git", "#!/usr/bin/env bash\nexit 0\n");
   put("mock-bin/powershell.exe", '#!/usr/bin/env bash\nprintf "powershell %s\\n" "$*" >> "$PIPELINE_LOG"\n');
   put("mock-bin/npm", `#!/usr/bin/env bash
@@ -56,6 +63,7 @@ printf apk > src-tauri/gen/android/app/build/outputs/apk/universal/release/app-u
     "便携版生成后必须立即更新并重启本机运行版");
   assert.match(log[2], /bundle --bundles nsis$/, "不应请求超过 WiX 版本上限的 MSI");
   assert.equal(log[3], "android", "Windows 完成后串行构建 Android");
+  assert.equal(log[4], "verify apk", "手机同步前先检查双架构 APK");
   const stage = join(root, ".workbuddy-ai/tmp/release-v0.302.0");
   const sums = readFileSync(join(stage, "SHA256SUMS.txt"), "utf8").trim().split(/\r?\n/);
   assert.equal(sums.length, 3);

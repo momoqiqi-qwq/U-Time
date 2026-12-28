@@ -99,8 +99,10 @@ export function scanHealth() {
 export async function repairHealth() {
   const st = S.getState();
   const plan = repairPlan(st.tasks, st.blocks);
-  st.tasks.splice(0, st.tasks.length, ...plan.tasks);
-  st.blocks.splice(0, st.blocks.length, ...plan.blocks);
+  // 修复可能只替换记录而不改变总数；整体换数组，日期索引才不会继续引用旧记录。
+  st.tasks = plan.tasks;
+  st.blocks = plan.blocks;
+  S.touch();
   await S.saveNow();
   return plan.fixed;
 }

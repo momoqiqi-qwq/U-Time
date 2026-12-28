@@ -61,6 +61,7 @@ node ../tools/sync-version.js --check
 | `miniprogram/core/appMeta.js` | `version` |
 | `src-tauri/gen/android/app/tauri.properties` | `versionName` + `versionCode` |
 | `src-tauri/gen/android/app/src/main/res/values/strings.xml` | `app_name`（跟 productName 对齐） |
+| `src-tauri/gen/android/app/src/main/assets/tauri.conf.json` | `version`（Android 运行时读它取窗口与 plugins 配置；这份是 `tauri android init` 的一次性拷贝，CLI 之后不再刷新） |
 | 仓库根 `README.md` | 若存在「版本：vX.Y.Z」行 |
 
 **不会同步，必须手工处理**：
@@ -428,11 +429,90 @@ gh release create v<版本> --repo momoqiqi-qwq/U-Time --title "v<版本> · <�
 
 ---
 
+## 🔴 铁律十三：每次出新 exe，必须把机器上所有旧入口一起指过来
+
+**构建只更新「固定运行路径」，管不到 .lnk。** 实测本机曾同时存在 7 个 U-Time 入口，分指 5 个不同 exe：
+
+- `C:\Users\yile\DeskBox\DeskBox\U-Time.lnk` → `AppData\Local\U-Time\letime.exe`（0.169.0，十月的老安装版）
+- 开始菜单 `Programs\U-Time.lnk` → `.workbuddy-ai\tmp\nsis-install-test\letime.exe`（0.99.0，NSIS 测试残留）
+- 开始菜单 `U-Time\U-Time.lnk` → 老安装版 0.169.0
+- 任务栏 `U-Time (3).lnk` → `releases\v0.296.0\UTime-0.296.0-x64-portable.exe`
+- 桌面 `Le时间管理.lnk` → `C:\Program Files\Le时间管理\letime.exe`（目标已被删，死图标）
+
+用户从 DeskBox 或开始菜单点开，看到的是两三个月前的界面，而任务栏那个是最新的 ——
+「同一个应用两个样子」，比没更新更难排查。
+
+### 落地：脚本，不是手工
+
+```powershell
+# 单独跑（-DryRun 只报告不改）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync-app-shortcuts.ps1 -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync-app-shortcuts.ps1
+```
+
+**`tools/update-local-app.ps1` 已在两条路径（幂等跳过 / 真正覆盖）末尾自动调用它**，
+所以 `build-and-archive.sh` 走完就同步好了，不用额外记一步。只有单独跑 `build-windows.sh` 时
+才需要补一次；临时跳过传 `-SkipShortcuts`。
+
+### 脚本行为
+
+| 项 | 规则 |
+|---|---|
+| 扫哪里 | 桌面、公共桌面、用户与公共开始菜单、快速启动、任务栏固定项、`C:\Users\yile\DeskBox` 全递归（`-ExtraDir` 可追加） |
+| 认谁的 | 名字以 U-Time / UTime / letime 开头，或目标命中 `\letime.exe`、`\u?time*.exe`、`UTime-<版本>-x64-portable.exe` |
+| 怎么改 | 备份 `.lnk.bak` → TargetPath / WorkingDirectory / IconLocation 三项一起指到固定运行路径 |
+| 幂等 | 已指向固定路径就一个字不写，只报「全部指向 vX.Y.Z（N 个，无需改动）」 |
+| 不碰 | `uninstall.exe`（老安装版卸载器）只打印一行提示；不新建入口、不删文件 |
+| 失效目标 | 原目标已被删掉的（如 Program Files 里卸掉的）照样改写，并标 `[原目标已失效]` |
+
+### 硬约束
+
+- **不许手工改 .lnk 当成规矩** —— 手工只覆盖你想到的那几个，换个位置又漏。
+- **不许删用户的 .lnk 了事** —— 改成正确指向，让图标继续可用；删了用户还得自己建。
+- 含中文的 `.ps1` 必须 **UTF-8 with BOM**（`write` / `edit` 会剥掉 BOM，改完要补回，见铁律九）。
+- 任务栏改的是 `User Pinned\TaskBar\*.lnk`；改完可能要重启 explorer 才刷新图标，
+  但**仍然不要动 `Taskband\Favorites`**（铁律九）。
+- 交付只报一行：`✓ 快捷方式已同步：N 个入口指向 vX.Y.Z（本次修正 M 个）`。
+
+### 手机端（APK）是同一个问题的另一面
+
+Windows 靠 .lnk，Android 靠「已安装的包」+「下载目录里残留的安装包」。后者的坑：手机上装着 v0.296
+而桌面上是 v0.303，照样是「同一个应用两个样子」；更糟的是文件管理器里还躺着旧 apk，卸载重装时
+误点一下就回到旧版。
+
+```powershell
+# 连着 adb 就同步（版本落后会自动覆盖安装，数据保留）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync-android-app.ps1
+# 只看不装 / 顺手删掉手机上的旧安装包
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync-android-app.ps1 -NoInstall
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/sync-android-app.ps1 -CleanOldApk
+```
+
+`build-and-archive.sh` 在 APK 打完之后自动调用（没连设备就静默跳过，不阻塞构建）。
+`update-local-app.ps1` **不**调它 —— 那一步 apk 还没生成（铁律十二的顺序）。
+
+| 情况 | 脚本行为 |
+|---|---|
+| 没有 adb / 没有设备 | 打一行「跳过」，退出码 0 |
+| 手机上没装 | 直接安装 |
+| 手机上更旧 | `adb install -r` 覆盖升级（同签名 ⇒ 数据保留） |
+| 手机上更旧且 `-NoInstall` | 只报「仍落后」，不装 |
+| 手机上更新（开发中的旧构建） | 不降级，报「已是最新」 |
+| 下载目录里有旧 apk | 列出来；`-CleanOldApk` 才删 |
+
+- **签名必须一致**：换 keystore 会 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，只能先卸载（丢数据）。
+- adb 对含中文的路径偶尔失手，脚本会先把 apk 拷到 `%TEMP%` 再装。
+
+---
+
 ## 一句话总结
 
 > **改代码 = 改版本号。** 改完 `package.json` → 跑 `sync-version.js` → 补 `package-lock.json`
 > → `--check` 通过 → 才能构建。
 > **构建完 = 换本机运行版。** 出一条便携版就跑一次 `tools/update-local-app.ps1`，
 > 别让本机停在上一个版本。
+> **出了 exe = 把所有入口指过来。** `update-local-app.ps1` 会自动跑 `sync-app-shortcuts.ps1`，
+> DeskBox / 桌面 / 开始菜单 / 任务栏不许留旧版本入口。
+> **出了 APK = 手机也换上。** `build-and-archive.sh` 会自动跑 `sync-android-app.ps1`（连了 adb 才动作）。
 > **出了 exe = 接着出 APK。** 一个 Release 里必须同时有 portable、setup、universal.apk
 > 和覆盖三者的 `SHA256SUMS.txt`，只发 exe 等于没发版。
